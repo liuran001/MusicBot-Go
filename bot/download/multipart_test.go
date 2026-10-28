@@ -3,10 +3,12 @@ package download
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -333,10 +335,12 @@ func TestChunkedDownload_GoogleVideoStyle(t *testing.T) {
 	}
 }
 
-// TestChunkedDownload_MissingSizeFails verifies a chunked source with no known
-// size errors out rather than silently falling back to an unbounded GET.
+// A rejected size probe must not fall back to an unbounded GET.
 func TestChunkedDownload_MissingSizeFails(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.Header.Get("Range") != "bytes=0-0" {
+			t.Errorf("unexpected size probe: %s Range=%q", r.Method, r.Header.Get("Range"))
+		}
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer server.Close()
@@ -348,5 +352,47 @@ func TestChunkedDownload_MissingSizeFails(t *testing.T) {
 
 	if _, err := downloader.Download(context.Background(), server.URL, info, tempFile, nil); err == nil {
 		t.Fatal("expected error for chunked download with unknown size, got nil")
+	}
+}
+
+func TestChunkedDownloadRejectsInvalidSizeProbe(t *testing.T) {
+	for _, tc := range []struct {
+		name, contentRange, body string
+		status                   int
+		integrity                bool
+	}{
+		{"CDN error page", "", "blocked", 567, false},
+		{"ignored Range", "", "whole file", 200, false},
+		{"missing total", "bytes 0-0/*", "x", 206, true},
+		{"missing Content-Range", "", "x", 206, true},
+		{"wrong bounds", "bytes 1-1/9", "x", 206, true},
+		{"zero total", "bytes 0-0/0", "x", 206, true},
+		{"empty probe", "bytes 0-0/9", "", 206, true},
+		{"oversized probe", "bytes 0-0/9", "xx", 206, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.Header.Get("Range") != "bytes=0-0" {
+					t.Errorf("unexpected request: %s Range=%q", r.Method, r.Header.Get("Range"))
+				}
+				w.Header().Set("Content-Range", tc.contentRange)
+				w.WriteHeader(tc.status)
+				_, _ = fmt.Fprint(w, tc.body)
+			}))
+			defer server.Close()
+			downloader := NewMultipartDownloader(server.Client(), time.Second, MultipartDownloadOptions{})
+			info := &platform.DownloadInfo{URL: server.URL, MaxChunkSize: 1024}
+			dest := filepath.Join(t.TempDir(), "audio.bin")
+			_, err := downloader.Download(context.Background(), server.URL, info, dest, nil)
+			if err == nil || errors.Is(err, errDownloadIntegrity) != tc.integrity {
+				t.Fatalf("Download error = %v, expected integrity=%v", err, tc.integrity)
+			}
+			if info.Size != 0 {
+				t.Fatalf("rejected probe changed declared size: %d", info.Size)
+			}
+			if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("rejected probe created a file: %v", err)
+			}
+		})
 	}
 }

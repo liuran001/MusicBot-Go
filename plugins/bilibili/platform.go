@@ -359,11 +359,12 @@ func (b *BilibiliPlatform) ResolveTrackCategory(ctx context.Context, trackID str
 		trackID = resolvedID
 	}
 
-	if !(strings.HasPrefix(trackID, "BV") || strings.HasPrefix(strings.ToLower(trackID), "av")) {
+	baseID, _, ok := parseBilibiliVideoTrackID(trackID)
+	if !ok {
 		return "", 0, nil
 	}
 
-	info, err := b.client.GetVideoInfo(ctx, trackID)
+	info, err := b.client.GetVideoInfo(ctx, baseID)
 	if err != nil {
 		return "", 0, err
 	}
@@ -626,10 +627,12 @@ func (b *BilibiliPlatform) getVideoDownloadInfo(ctx context.Context, trackID str
 	info := &platform.DownloadInfo{
 		URL:           selectedURL,
 		CandidateURLs: candidates,
-		Size:          0, // the API does not always return raw sizes unless accessed with HEAD
-		Format:        bilibiliAudioFormat(selectedStream),
-		Quality:       resolvedQuality,
-		ExpiresAt:     &expiresAt,
+		// Bilibili's overseas CDN rejects HEAD and plain GET with HTTP 567.
+		// Probe the unknown size and download through bounded Range requests.
+		MaxChunkSize: 4 * 1024 * 1024,
+		Format:       bilibiliAudioFormat(selectedStream),
+		Quality:      resolvedQuality,
+		ExpiresAt:    &expiresAt,
 		Headers: map[string]string{
 			"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
 			"Referer":    "https://www.bilibili.com/",

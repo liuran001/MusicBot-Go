@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -163,10 +164,12 @@ func (md *MultipartDownloader) Download(ctx context.Context, rawURL string, info
 	if info != nil && info.MaxChunkSize > 0 {
 		totalSize := info.Size
 		if totalSize <= 0 {
-			// Without a known size we can't compute bounded ranges. Probing the
-			// upper bound would mean an open-ended/unbounded request, which these
-			// servers reject — so there is nothing safe to fall back to.
-			return 0, fmt.Errorf("chunked download requires known size, got %d", totalSize)
+			var err error
+			totalSize, err = md.probeRangeSize(ctx, rawURL, info)
+			if err != nil {
+				return 0, err
+			}
+			info.Size = totalSize
 		}
 		return md.downloadChunked(ctx, rawURL, info, destPath, totalSize, info.MaxChunkSize, progress)
 	}
@@ -201,6 +204,44 @@ func (md *MultipartDownloader) Download(ctx context.Context, rawURL string, info
 		return md.downloadSingle(ctx, rawURL, info, destPath, totalSize, progress)
 	}
 	return written, err
+}
+
+// probeRangeSize uses the same client, proxy and redirect policy as the transfer.
+// A rejected probe or a partial response without an exact total must never turn
+// an error page (or a one-byte response) into the declared file size.
+func (md *MultipartDownloader) probeRangeSize(ctx context.Context, rawURL string, info *platform.DownloadInfo) (int64, error) {
+	ctx = withDownloadOwnedHeader(ctx, "Range")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return 0, err
+	}
+	for k, v := range info.Headers {
+		if !strings.EqualFold(k, "Range") {
+			req.Header.Set(k, v)
+		}
+	}
+	req.Header.Set("Range", "bytes=0-0")
+	resp, err := md.client.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("probe range size: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusPartialContent {
+		return 0, fmt.Errorf("probe range size failed with status %d", resp.StatusCode)
+	}
+	totalString, ok := strings.CutPrefix(resp.Header.Get("Content-Range"), "bytes 0-0/")
+	total, err := strconv.ParseInt(totalString, 10, 64)
+	if !ok || err != nil || total <= 0 {
+		return 0, fmt.Errorf("%w: invalid size probe Content-Range %q", errDownloadIntegrity, resp.Header.Get("Content-Range"))
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2))
+	if err != nil {
+		return 0, fmt.Errorf("%w: read size probe: %w", errDownloadIntegrity, err)
+	}
+	if len(body) != 1 {
+		return 0, fmt.Errorf("%w: size probe returned %d bytes, expected 1", errDownloadIntegrity, len(body))
+	}
+	return total, nil
 }
 
 func (md *MultipartDownloader) downloadSingle(ctx context.Context, rawURL string, info *platform.DownloadInfo, destPath string, expectedTotal int64, progress ProgressFunc) (int64, error) {

@@ -217,7 +217,8 @@ type DownloadInfo struct {
 	// GETs with no Range, open-ended ranges (bytes=N-), and any single range
 	// larger than a per-IP cap with HTTP 403. For such sources the downloader
 	// must always issue bounded Range chunks of at most this size and never
-	// fall back to an unbounded GET.
+	// fall back to an unbounded GET. When Size is unknown, a one-byte Range
+	// probe obtains the total from Content-Range before downloading chunks.
 	MaxChunkSize int64 `json:"max_chunk_size,omitempty"`
 
 	// SizeIsAdvisory marks Size as a best-effort hint rather than an exact
