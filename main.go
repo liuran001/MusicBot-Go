@@ -15,6 +15,7 @@ import (
 	"github.com/liuran001/MusicBot-Go/bot/app"
 	"github.com/liuran001/MusicBot-Go/bot/config"
 	logpkg "github.com/liuran001/MusicBot-Go/bot/logger"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	_ "github.com/liuran001/MusicBot-Go/plugins/all"
 	"github.com/liuran001/MusicBot-Go/plugins/spotify"
 )
@@ -134,6 +135,8 @@ func main() {
 		BuildTime:  buildTime,
 		BuildArch:  fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
 	}
+
+	util.ApplyContainerMemoryLimit()
 
 	application, err := app.New(ctx, *configPath, buildInfo)
 	if err != nil {
