@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"os"
 	"os/exec"
 	"strconv"
 	"time"
@@ -27,9 +28,17 @@ const (
 	// exact multiple of the 8kHz fingerprint rate, so no interpolation occurs.
 	recognizeFallbackRate = 48000
 
+	// recognizeFormats limits ffmpeg to plain audio containers, so an upload
+	// cannot pose as a playlist that makes it open other files.
+	recognizeFormats = "aac,aiff,ape,asf,flac,matroska,mov,mp3,ogg,wav"
+
 	recognizeHTTPTimeout   = 30 * time.Second
 	recognizeDecodeTimeout = 30 * time.Second
 )
+
+// recognizeOffsets are the positions, in seconds, tried in turn. A full track
+// may open with silence or an intro too sparse to match.
+var recognizeOffsets = []int{0, 30}
 
 // Recognizer identifies songs through the NetEase Cloud Music audio-match API.
 // Ogg Opus and MP3 are decoded in-process in pure Go; ffmpeg is only used for
@@ -58,7 +67,21 @@ func (r *Recognizer) Recognize(ctx context.Context, audioData []byte) (*recogniz
 		return nil, errors.New("recognize: empty audio data")
 	}
 
-	audio, err := decodeAudio(ctx, audioData)
+	for _, offset := range recognizeOffsets {
+		result, err := r.recognizeAt(ctx, audioData, offset)
+		if errors.Is(err, errNoAudio) {
+			break
+		}
+		if !errors.Is(err, recognize.ErrNoMatch) {
+			return result, err
+		}
+	}
+	return nil, recognize.ErrNoMatch
+}
+
+// recognizeAt matches the clip starting offset seconds into the recording.
+func (r *Recognizer) recognizeAt(ctx context.Context, audioData []byte, offset int) (*recognize.Result, error) {
+	audio, err := decodeAudio(ctx, audioData, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -101,28 +124,34 @@ func firstMatch(resp *ncmrecognize.Response) (int64, error) {
 		}
 	}
 	if len(data.Result) == 0 || data.Result[0].Song.ID == 0 {
-		return 0, errors.New("recognition returned no results")
+		return 0, recognize.ErrNoMatch
 	}
 	return data.Result[0].Song.ID, nil
 }
 
-// decodeAudio decodes the start of the recording, preferring the native
+// errNoAudio reports that there is too little audio at the requested offset.
+var errNoAudio = errors.New("no audio at this offset")
+
+// decodeAudio decodes the clip starting at offset seconds, preferring the native
 // decoders and falling back to ffmpeg for input they cannot safely handle.
-func decodeAudio(ctx context.Context, audioData []byte) (*ncmrecognize.Audio, error) {
-	audio, nativeErr := decodeNative(audioData)
-	if nativeErr == nil {
-		return audio, nil
+func decodeAudio(ctx context.Context, audioData []byte, offset int) (*ncmrecognize.Audio, error) {
+	audio, nativeErr := decodeNative(audioData, offset)
+	if nativeErr != nil {
+		var err error
+		if audio, err = decodeFFmpeg(ctx, audioData, offset); err != nil {
+			return nil, fmt.Errorf("recognize: decode audio: %w", errors.Join(nativeErr, err))
+		}
 	}
-	audio, err := decodeFFmpeg(ctx, audioData)
-	if err != nil {
-		return nil, fmt.Errorf("recognize: decode audio: %w", errors.Join(nativeErr, err))
+	// The match API never recognizes less than a second and a half.
+	if len(audio.PCM) < audio.SampleRate*3/2 {
+		return nil, fmt.Errorf("recognize: %w", errNoAudio)
 	}
 	return audio, nil
 }
 
 // decodeNative runs the pure-Go decoders. The input is an arbitrary user
 // upload, so a decoder panic on malformed data is reported as an error.
-func decodeNative(audioData []byte) (audio *ncmrecognize.Audio, err error) {
+func decodeNative(audioData []byte, offset int) (audio *ncmrecognize.Audio, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			audio, err = nil, fmt.Errorf("native decoder panicked: %v", p)
@@ -131,11 +160,15 @@ func decodeNative(audioData []byte) (audio *ncmrecognize.Audio, err error) {
 	if err := checkNativeInput(audioData); err != nil {
 		return nil, err
 	}
-	audio, err = ncmrecognize.DecodeLimit(audioData, recognizeDecodeSeconds)
-	if err == nil && len(audio.PCM) == 0 {
+	audio, err = ncmrecognize.DecodeLimit(audioData, float64(offset+recognizeDecodeSeconds))
+	if err != nil {
+		return nil, err
+	}
+	if len(audio.PCM) == 0 {
 		return nil, errors.New("native decoder returned no audio")
 	}
-	return audio, err
+	audio.PCM = audio.PCM[min(offset*audio.SampleRate, len(audio.PCM)):]
+	return audio, nil
 }
 
 // checkNativeInput admits only Ogg Opus and MP3 input whose headers are
@@ -192,25 +225,39 @@ func checkOpusTags(data []byte) error {
 	return nil
 }
 
-func decodeFFmpeg(ctx context.Context, audioData []byte) (*ncmrecognize.Audio, error) {
+func decodeFFmpeg(ctx context.Context, audioData []byte, offset int) (*ncmrecognize.Audio, error) {
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		return nil, fmt.Errorf("ffmpeg not found: %w", err)
+	}
+
+	// A seekable file is required: M4A files often keep their index at the end.
+	input, err := os.CreateTemp("", "musicbot-recognize-*")
+	if err != nil {
+		return nil, fmt.Errorf("stage audio: %w", err)
+	}
+	defer func() { _ = os.Remove(input.Name()) }()
+	_, err = input.Write(audioData)
+	if err := errors.Join(err, input.Close()); err != nil {
+		return nil, fmt.Errorf("stage audio: %w", err)
 	}
 
 	decodeCtx, cancel := context.WithTimeout(ctx, recognizeDecodeTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(decodeCtx, ffmpegPath,
-		"-hide_banner", "-loglevel", "error",
-		"-i", "pipe:0",
+		"-hide_banner", "-loglevel", "error", "-nostdin",
+		"-protocol_whitelist", "file",
+		"-format_whitelist", recognizeFormats,
+		"-ss", strconv.Itoa(offset),
+		"-i", input.Name(),
+		"-vn",
 		"-t", strconv.Itoa(recognizeDecodeSeconds),
 		"-ac", "1",
 		"-ar", strconv.Itoa(recognizeFallbackRate),
 		"-f", "f32le",
 		"pipe:1",
 	)
-	cmd.Stdin = bytes.NewReader(audioData)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

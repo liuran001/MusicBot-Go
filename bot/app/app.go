@@ -552,6 +552,7 @@ func (a *App) Start(ctx context.Context) error {
 		RateLimiter:      rateLimiter,
 		ResourceLimiter:  resourceLimiter,
 		RecognizeService: a.RecognizeService,
+		Logger:           a.Logger,
 		CacheDir:         cacheDir,
 		DownloadBot:      a.Telegram.DownloadClient(),
 		BotName:          botName,

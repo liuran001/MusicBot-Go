@@ -38,17 +38,17 @@ guest_platform_no_lyrics = "このプラットフォームは歌詞の取得に�
 guest_get_lyric_failed = "歌詞の取得に失敗しました"
 guest_recognizing = "認識中…"
 guest_recognize_service_unavailable = "認識サービスが起動していません"
-guest_reply_voice_message = "ボイスメッセージに返信してください"
+guest_reply_voice_message = "ボイスメッセージ、音楽、または音声ファイルに返信してください"
 guest_get_voice_failed = "音声の取得に失敗しました。しばらくしてからもう一度お試しください"
-guest_voice_too_large = "音声が大きすぎて認識できません"
+guest_voice_too_large = "音声が大きすぎて認識できません（上限 20 MB）"
 guest_downloading_voice = "音声をダウンロード中…"
 guest_download_voice_failed = "音声のダウンロードに失敗しました。しばらくしてからもう一度お試しください"
 guest_converting_audio = "音声を変換中…"
 guest_audio_convert_failed = "音声フォーマットの変換に失敗しました。しばらくしてからもう一度お試しください"
-guest_recognize_failed_short = "認識に失敗しました。録音時間が短すぎる可能性があります"
+guest_recognize_failed_short = "曲を認識できませんでした。より長い、またはより鮮明な音声でお試しください"
 
 # --- recognize handler ---
-guest_reply_voice_note = "ボイスメモに返信してください"
+guest_reply_voice_note = "ボイスメッセージ、音楽、または音声ファイルに返信してください"
 guest_recognize_service_unavailable_admin = "認識サービスが起動していません。管理者に連絡してください"
 guest_recognize_failed_retry = "認識に失敗しました。しばらくしてからもう一度お試しください"
 

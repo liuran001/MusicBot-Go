@@ -39,7 +39,7 @@ MusicBot-Go/
 │   │       ├── search.go        # 搜索处理
 │   │       ├── lyric.go         # 歌词获取
 │   │       ├── settings.go      # 用户设置
-│   │       ├── recognize.go     # 语音识曲
+│   │       ├── recognize.go     # 听歌识曲
 │   │       └── router.go        # 路由注册
 │   ├── worker/                  # 并发工作池
 │   ├── updater/                 # 配置与脚本插件热重载
@@ -233,7 +233,7 @@ type SongRepository interface {
 - `LyricHandler`: 歌词获取与格式切换
 - `FavoritesHandler`: 收藏列表（`/fav`）
 - `SettingsHandler`: 用户/群聊设置 (平台/音质/歌词格式偏好)
-- `RecognizeHandler`: 语音识曲（需 `EnableRecognize`）
+- `RecognizeHandler`: 听歌识曲，支持语音、音乐与音频文件（需 `EnableRecognize`）
 - `StatusHandler`: 状态与账号查询
 - `CancelHandler`: 取消自己正在进行的下载与发送
 - `InlineSearchHandler` / `GuestModeHandler`: Inline 模式与访客模式查询

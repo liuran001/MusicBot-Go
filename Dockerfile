@@ -46,7 +46,8 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 # ffmpeg-builder：从源码编译最小化 ffmpeg，仅启用 bot 实际用到的编解码/复用/滤镜，
 # 把 ffmpeg 从整包 apk 的 ~118MB 砍到 ~4MB（二进制静态链接 libav*/libsw*，运行时
 # 仅依赖 libmp3lame.so）。启用项经逐条核对 bot 全部 ffmpeg/ffprobe 调用得出：
-#   - 解码: flac/alac/aac/mp3/opus/vorbis + 各 PCM（识曲回退解码、soda 校验/重封装）
+#   - 解码: flac/alac/aac/mp3/opus/vorbis + 各 PCM（识曲回退解码、soda 校验/重封装），
+#           ape/wma 仅供识曲
 #   - 编码: flac（soda 无损重写）、libmp3lame（识曲转 MP3）、pcm_f32le（识曲回退 f32le）、
 #           pcm_s16le（-f null 校验默认重编码）
 #   - 复用: flac / mov+ipod（m4a 重封装）/ mp3 / pcm_f32le（注意 -f f32le 的 configure
@@ -86,10 +87,10 @@ RUN ./configure \
       --enable-small \
       --disable-programs --enable-ffmpeg --enable-ffprobe \
       --enable-libmp3lame \
-      --enable-decoder=flac,alac,aac,aac_latm,mp3,mp3float,opus,vorbis,pcm_s16le,pcm_s16be,pcm_f32le,pcm_s24le,pcm_u8 \
+      --enable-decoder=flac,alac,aac,aac_latm,mp3,mp3float,opus,vorbis,pcm_s16le,pcm_s16be,pcm_f32le,pcm_s24le,pcm_s24be,pcm_s32le,pcm_u8,ape,wmav1,wmav2,wmapro,wmalossless \
       --enable-encoder=flac,libmp3lame,pcm_s16le,pcm_f32le \
       --enable-muxer=flac,mov,ipod,mp3,pcm_f32le,null \
-      --enable-demuxer=flac,mov,matroska,aac,mp3,ogg,wav,pcm_s16le \
+      --enable-demuxer=flac,mov,matroska,aac,mp3,ogg,wav,aiff,ape,asf,pcm_s16le \
       --enable-parser=flac,aac,opus,vorbis,mpegaudio \
       --enable-bsf=aac_adtstoasc \
       --enable-filter=aresample,aformat,anull,abuffer,abuffersink \

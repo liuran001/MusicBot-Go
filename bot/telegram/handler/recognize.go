@@ -17,7 +17,115 @@ import (
 	"github.com/mymmrac/telego"
 )
 
-// RecognizeHandler handles voice recognition.
+// maxRecognizeFileSize is the largest file the Bot API lets a bot download.
+const maxRecognizeFileSize = 20 * 1024 * 1024
+
+// recognizeSlots bounds how many uploads are held in memory at once.
+var recognizeSlots = make(chan struct{}, 2)
+
+// recognizeExtensions lists file names treated as audio when a document comes
+// without an audio MIME type.
+var recognizeExtensions = map[string]bool{
+	".aac": true, ".aif": true, ".aiff": true, ".ape": true, ".flac": true,
+	".m4a": true, ".mka": true, ".mp3": true, ".oga": true, ".ogg": true,
+	".opus": true, ".wav": true, ".wma": true,
+}
+
+// recognizeSource is a message carrying audio that can be recognized.
+type recognizeSource struct {
+	message *telego.Message
+	fileID  string
+	size    int64
+}
+
+// audioSourceOf returns the audio attached to message: a voice note, a music
+// message, or a document that is an audio file. It returns nil without one.
+func audioSourceOf(message *telego.Message) *recognizeSource {
+	switch {
+	case message == nil:
+		return nil
+	case message.Voice != nil:
+		return &recognizeSource{message, message.Voice.FileID, message.Voice.FileSize}
+	case message.Audio != nil:
+		return &recognizeSource{message, message.Audio.FileID, message.Audio.FileSize}
+	case message.Document != nil && isAudioDocument(message.Document):
+		return &recognizeSource{message, message.Document.FileID, message.Document.FileSize}
+	}
+	return nil
+}
+
+func isAudioDocument(doc *telego.Document) bool {
+	mimeType := strings.ToLower(strings.TrimSpace(doc.MimeType))
+	return strings.HasPrefix(mimeType, "audio/") || mimeType == "application/ogg" ||
+		recognizeExtensions[strings.ToLower(filepath.Ext(doc.FileName))]
+}
+
+// findRecognizeSource picks the audio a recognition request refers to: the
+// message's own attachment, or else that of the message it replies to.
+func findRecognizeSource(message *telego.Message) *recognizeSource {
+	if source := audioSourceOf(message); source != nil {
+		return source
+	}
+	if message == nil {
+		return nil
+	}
+	return audioSourceOf(message.ReplyToMessage)
+}
+
+// bareReplyWantsRecognition reports whether "@bot" without any text, sent as a
+// reply, asks for recognition. Music and files that carry a link or caption,
+// such as songs sent by the bot, are handled through that text instead.
+func bareReplyWantsRecognition(reply *telego.Message) bool {
+	if audioSourceOf(reply) == nil {
+		return false
+	}
+	return reply.Voice != nil || strings.TrimSpace(repliedMessageQuery(reply)) == ""
+}
+
+// recognizeAudio downloads the source and identifies it. On failure it returns
+// the text key describing the problem to the user.
+func recognizeAudio(ctx context.Context, b *telego.Bot, service recognize.Service, source *recognizeSource, onDownloaded func()) (*recognize.Result, string, error) {
+	if source.size > maxRecognizeFileSize {
+		return nil, "guest_voice_too_large", nil
+	}
+	select {
+	case recognizeSlots <- struct{}{}:
+		defer func() { <-recognizeSlots }()
+	case <-ctx.Done():
+		return nil, "guest_recognize_failed_retry", ctx.Err()
+	}
+
+	fileInfo, err := b.GetFile(ctx, &telego.GetFileParams{FileID: source.fileID})
+	if err != nil {
+		return nil, "guest_get_voice_failed", fmt.Errorf("get file: %w", err)
+	}
+	if fileInfo == nil || fileInfo.FilePath == "" {
+		return nil, "guest_get_voice_failed", errors.New("get file: empty file path")
+	}
+	if fileInfo.FileSize > maxRecognizeFileSize {
+		return nil, "guest_voice_too_large", nil
+	}
+	audioData, err := downloadTelegramFile(ctx, b, fileInfo.FilePath)
+	if err != nil {
+		return nil, "guest_download_voice_failed", fmt.Errorf("download file: %w", err)
+	}
+	if onDownloaded != nil {
+		onDownloaded()
+	}
+
+	result, err := service.Recognize(ctx, audioData)
+	switch {
+	case errors.Is(err, recognize.ErrNoMatch):
+		return nil, "guest_recognize_failed_short", nil
+	case err != nil:
+		return nil, "guest_recognize_failed_retry", fmt.Errorf("recognize %d bytes: %w", len(audioData), err)
+	case result == nil || strings.TrimSpace(result.TrackID) == "" || strings.TrimSpace(result.Platform) == "":
+		return nil, "guest_recognize_failed_short", nil
+	}
+	return result, "", nil
+}
+
+// RecognizeHandler identifies songs in voice notes, music and audio files.
 type RecognizeHandler struct {
 	CacheDir         string
 	Music            *MusicHandler
@@ -35,15 +143,12 @@ func (h *RecognizeHandler) Handle(ctx context.Context, b *telego.Bot, update *te
 	message := update.Message
 	chatID := message.Chat.ID
 	replyID := message.MessageID
-	voiceMessage := message.ReplyToMessage
-	if voiceMessage != nil && voiceMessage.Voice != nil {
-		replyID = voiceMessage.MessageID
-	} else if message.Voice != nil {
-		voiceMessage = message
-	} else {
+	source := findRecognizeSource(message)
+	if source == nil {
 		sendText(ctx, b, chatID, replyID, tr(ctx, "guest_reply_voice_note"))
 		return
 	}
+	replyID = source.message.MessageID
 
 	if h.CacheDir == "" {
 		h.CacheDir = "./cache"
@@ -67,43 +172,17 @@ func (h *RecognizeHandler) Handle(ctx context.Context, b *telego.Bot, update *te
 	if h.DownloadBot != nil {
 		fileBot = h.DownloadBot
 	}
-	fileInfo, err := fileBot.GetFile(ctx, &telego.GetFileParams{FileID: voiceMessage.Voice.FileID})
-	if err != nil || fileInfo == nil || fileInfo.FilePath == "" {
-		sendText(ctx, b, chatID, replyID, tr(ctx, "guest_get_voice_failed"))
-		return
-	}
-	if fileInfo.FileSize > 20*1024*1024 {
-		sendText(ctx, b, chatID, replyID, tr(ctx, "guest_voice_too_large"))
-		return
-	}
-	audioData, err := downloadTelegramFile(ctx, fileBot, fileInfo.FilePath)
-	if err != nil {
-		if h.Logger != nil {
-			h.Logger.Warn("failed to download voice", "file_path", fileInfo.FilePath, "error", err)
-		}
-		sendText(ctx, b, chatID, replyID, tr(ctx, "guest_download_voice_failed"))
-		return
-	}
-
 	if h.RecognizeService == nil {
 		sendText(ctx, b, chatID, replyID, tr(ctx, "guest_recognize_service_unavailable_admin"))
 		return
 	}
 
-	result, err := h.RecognizeService.Recognize(ctx, audioData)
-	if err != nil {
-		if h.Logger != nil {
-			h.Logger.Error("recognition service error", "error", err, "audio_size", len(audioData))
-		}
-		sendText(ctx, b, chatID, replyID, tr(ctx, "guest_recognize_failed_retry"))
-		return
+	result, failure, err := recognizeAudio(ctx, fileBot, h.RecognizeService, source, nil)
+	if err != nil && h.Logger != nil {
+		h.Logger.Warn("song recognition failed", "error", err)
 	}
-
-	if result == nil || result.TrackID == "" || result.Platform == "" {
-		if h.Logger != nil {
-			h.Logger.Info("recognition returned no results")
-		}
-		sendText(ctx, b, chatID, replyID, tr(ctx, "guest_recognize_failed_short"))
+	if failure != "" {
+		sendText(ctx, b, chatID, replyID, tr(ctx, failure))
 		return
 	}
 
@@ -125,7 +204,11 @@ func (h *RecognizeHandler) Handle(ctx context.Context, b *telego.Bot, update *te
 	}
 
 	if h.Music != nil {
-		h.Music.dispatch(ctx, b, voiceMessage, result.Platform, result.TrackID, "")
+		// Reply to the audio, but act for whoever asked: the audio may have been
+		// posted by someone else or by the bot itself.
+		target := *source.message
+		target.From = message.From
+		h.Music.dispatch(ctx, b, &target, result.Platform, result.TrackID, "")
 	}
 }
 

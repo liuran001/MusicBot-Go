@@ -141,10 +141,10 @@ func (r *Router) Register(bh *th.BotHandler, botName string) {
 
 	if r.Recognize != nil {
 		bh.Handle(r.wrapMessage(r.Recognize), func(ctx context.Context, update telego.Update) bool {
-			if update.Message == nil || update.Message.Voice == nil {
-				return false
-			}
-			return update.Message.Chat.Type == "private"
+			// Songs picked from the bot's own inline results also arrive here as
+			// audio messages; recognizing those would answer the bot itself.
+			return update.Message != nil && update.Message.Chat.Type == "private" &&
+				audioSourceOf(update.Message) != nil && !r.isOwnInlineMessage(update.Message)
 		})
 	}
 

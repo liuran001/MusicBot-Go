@@ -9,6 +9,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	logpkg "github.com/liuran001/MusicBot-Go/bot/logger"
 	"github.com/liuran001/MusicBot-Go/bot/recognize"
 	"github.com/liuran001/MusicBot-Go/bot/telegram"
 	"github.com/mymmrac/telego"
@@ -37,6 +38,7 @@ type GuestModeHandler struct {
 	RateLimiter      *telegram.RateLimiter
 	ResourceLimiter  *ResourceRateLimiter
 	RecognizeService recognize.Service
+	Logger           *logpkg.Logger
 	CacheDir         string
 	DownloadBot      *telego.Bot
 	BotName          string
@@ -71,14 +73,14 @@ func (h *GuestModeHandler) Handle(ctx context.Context, b *telego.Bot, update *te
 		content = strings.TrimSpace(repliedMessageQuery(message.ReplyToMessage))
 	}
 
-	// Replying to a voice message with @bot (no text) triggers recognition
-	// directly, without needing a "识曲" keyword.
-	if content == "" && message.ReplyToMessage != nil && message.ReplyToMessage.Voice != nil {
+	// Replying to audio with @bot (no text) triggers recognition directly,
+	// without needing a "识曲" keyword.
+	if content == "" && bareReplyWantsRecognition(message.ReplyToMessage) {
 		h.handleGuestRecognize(ctx, b, message, guestQueryID)
 		return
 	}
 
-	// Recognition is keyed off the literal keyword and needs the replied voice,
+	// Recognition is keyed off the literal keyword and needs the replied audio,
 	// so route it before the empty-content guard.
 	if isShazamKeyword(content) {
 		h.handleGuestRecognize(ctx, b, message, guestQueryID)

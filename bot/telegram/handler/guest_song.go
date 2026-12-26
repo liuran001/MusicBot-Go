@@ -366,14 +366,10 @@ func (h *GuestModeHandler) runGuestRecognize(ctx context.Context, b *telego.Bot,
 		_ = h.editGuestInlineText(ctx, b, inlineMessageID, tr(ctx, "guest_recognize_service_unavailable"), nil, "")
 		return
 	}
-	voiceMessage := message.ReplyToMessage
-	if voiceMessage == nil || voiceMessage.Voice == nil {
-		if message.Voice != nil {
-			voiceMessage = message
-		} else {
-			_ = h.editGuestInlineText(ctx, b, inlineMessageID, tr(ctx, "guest_reply_voice_message"), nil, "")
-			return
-		}
+	source := findRecognizeSource(message)
+	if source == nil {
+		_ = h.editGuestInlineText(ctx, b, inlineMessageID, tr(ctx, "guest_reply_voice_message"), nil, "")
+		return
 	}
 	if requesterID, _ := guestRequester(message); !h.ResourceLimiter.AllowFor(ActionRecognize, requesterID, message.Chat.ID, "") {
 		_ = h.editGuestInlineText(ctx, b, inlineMessageID, tr(ctx, "err_rate_limited"), nil, "")
@@ -383,25 +379,15 @@ func (h *GuestModeHandler) runGuestRecognize(ctx context.Context, b *telego.Bot,
 	if h.DownloadBot != nil {
 		fileBot = h.DownloadBot
 	}
-	fileInfo, err := fileBot.GetFile(ctx, &telego.GetFileParams{FileID: voiceMessage.Voice.FileID})
-	if err != nil || fileInfo == nil || fileInfo.FilePath == "" {
-		_ = h.editGuestInlineText(ctx, b, inlineMessageID, tr(ctx, "guest_get_voice_failed"), nil, "")
-		return
-	}
-	if fileInfo.FileSize > 20*1024*1024 {
-		_ = h.editGuestInlineText(ctx, b, inlineMessageID, tr(ctx, "guest_voice_too_large"), nil, "")
-		return
-	}
 	_ = h.editGuestInlineText(ctx, b, inlineMessageID, tr(ctx, "guest_downloading_voice"), nil, "")
-	audioData, err := downloadTelegramFile(ctx, fileBot, fileInfo.FilePath)
-	if err != nil {
-		_ = h.editGuestInlineText(ctx, b, inlineMessageID, tr(ctx, "guest_download_voice_failed"), nil, "")
-		return
+	result, failure, err := recognizeAudio(ctx, fileBot, h.RecognizeService, source, func() {
+		_ = h.editGuestInlineText(ctx, b, inlineMessageID, tr(ctx, "guest_recognizing"), nil, "")
+	})
+	if err != nil && h.Logger != nil {
+		h.Logger.Warn("song recognition failed", "error", err)
 	}
-	_ = h.editGuestInlineText(ctx, b, inlineMessageID, tr(ctx, "guest_recognizing"), nil, "")
-	result, err := h.RecognizeService.Recognize(ctx, audioData)
-	if err != nil || result == nil || strings.TrimSpace(result.TrackID) == "" || strings.TrimSpace(result.Platform) == "" {
-		_ = h.editGuestInlineText(ctx, b, inlineMessageID, tr(ctx, "guest_recognize_failed_short"), nil, "")
+	if failure != "" {
+		_ = h.editGuestInlineText(ctx, b, inlineMessageID, tr(ctx, failure), nil, "")
 		return
 	}
 	userID, userName := guestRequester(message)

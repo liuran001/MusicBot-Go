@@ -76,7 +76,7 @@ func mentionTokenPresent(text, botName string) bool {
 }
 
 // Handle dispatches a "<keyword> @bot" message to the matching feature handler,
-// classifying exactly like GuestModeHandler.Handle: voice-reply / 识曲 → recognize,
+// classifying exactly like GuestModeHandler.Handle: audio-reply / 识曲 → recognize,
 // 歌词 → lyric, otherwise → song-or-search.
 func (r *MentionRouter) Handle(ctx context.Context, b *telego.Bot, update *telego.Update) {
 	if update == nil || update.Message == nil {
@@ -88,9 +88,9 @@ func (r *MentionRouter) Handle(ctx context.Context, b *telego.Bot, update *teleg
 		return
 	}
 
-	// Replying to a voice with just "@bot" (no payload) triggers recognition,
+	// Replying to audio with just "@bot" (no payload) triggers recognition,
 	// same as guest mode.
-	if content == "" && message.ReplyToMessage != nil && message.ReplyToMessage.Voice != nil {
+	if content == "" && bareReplyWantsRecognition(message.ReplyToMessage) {
 		r.dispatchRecognize(ctx, b, message)
 		return
 	}
