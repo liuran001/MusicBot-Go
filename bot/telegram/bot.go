@@ -177,7 +177,7 @@ func (b *Bot) DownloadClient() *telego.Bot {
 }
 
 // GetMe retrieves bot info.
-func (b *Bot) GetMe(ctx context.Context) (*telego.User, error) {
+func (b *Bot) GetMe(ctx context.Context) (*telego.BotFullInfo, error) {
 	return b.client.GetMe(ctx)
 }
 

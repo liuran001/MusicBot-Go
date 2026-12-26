@@ -81,7 +81,7 @@ func connect(ctx context.Context, log librespot.Logger, deviceID string, httpCli
 
 	// Resolve current access point / spclient / dealer endpoints.
 	// Keep the resolver's default port order, as before the upstream option was added.
-	s.resolver = apresolve.NewApResolver(log, httpClient, false)
+	s.resolver = apresolve.NewApResolver(log, httpClient, nil)
 	s.login5 = login5.NewLogin5(log, httpClient, deviceID, clientToken)
 
 	apAddr, err := s.resolver.GetAccesspoint(ctx)
