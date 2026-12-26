@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/draw"
@@ -8,12 +9,57 @@ import (
 	"image/png"
 	"io"
 	"os"
+	"regexp"
+	"strings"
+	"sync"
 
 	"github.com/nfnt/resize"
 )
 
+// maxCoverPixels caps the covers we decode. A progressive 4:4:4 JPEG needs about
+// 18 bytes per pixel to decode and scale, so 3000x3000 already peaks at 160 MB;
+// a 6000x6000 one took 630 MB and got the whole bot OOM-killed.
+const maxCoverPixels = 3000 * 3000
+
+var errCoverTooLarge = errors.New("cover dimensions too large")
+
+// coverDecodeMu keeps concurrent downloads from stacking decode peaks.
+var coverDecodeMu sync.Mutex
+
+var qqCoverPath = regexp.MustCompile(`/music/photo_new/(T\d{3})(M\d{3})`)
+
+// smallerCoverURL returns a 1200px variant of an original-size cover on CDNs
+// known to resize on request, or "" when there is none.
+func smallerCoverURL(coverURL string) string {
+	switch {
+	case qqCoverPath.MatchString(coverURL):
+		return qqCoverPath.ReplaceAllString(coverURL, "/music/photo_new/${1}R1200x1200${2}")
+	case strings.Contains(coverURL, ".music.126.net/") && !strings.Contains(coverURL, "?"):
+		return coverURL + "?param=1200y1200"
+	}
+	return ""
+}
+
+// coverTooLarge reports whether decoding the image would exceed maxCoverPixels.
+// It reads only the header; unreadable files are left for the decoder to reject.
+func coverTooLarge(filePath string) bool {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	cfg, _, err := image.DecodeConfig(file)
+	return err == nil && int64(cfg.Width)*int64(cfg.Height) > maxCoverPixels
+}
+
 // resizeImg scales the image to 320x320 with padding.
 func resizeImg(filePath string) (string, error) {
+	if coverTooLarge(filePath) {
+		return "", errCoverTooLarge
+	}
+	coverDecodeMu.Lock()
+	defer coverDecodeMu.Unlock()
+
 	img, err := decodeJPEGOrPNG(filePath)
 	if err != nil {
 		return "", err

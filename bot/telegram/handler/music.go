@@ -2239,29 +2239,28 @@ func (h *MusicHandler) prepareCoverFiles(ctx context.Context, track *platform.Tr
 		return "", ""
 	}
 
-	picPath := filepath.Join(h.CacheDir, fmt.Sprintf("%d-%s", stamp, coverFileName(coverURL)))
-	if _, err := h.DownloadService.Download(ctx, &platform.DownloadInfo{URL: coverURL, Size: 0}, picPath, nil); err != nil {
+	picPath := h.downloadCover(ctx, coverURL, trackID, stamp)
+	if picPath != "" && coverTooLarge(picPath) {
 		_ = os.Remove(picPath)
-		if h.Logger != nil {
-			h.Logger.Warn("failed to download cover", "track", trackID, "url", downloadURLForLog(coverURL), "error", downloadErrorForLog(err))
+		picPath = ""
+		if smaller := smallerCoverURL(coverURL); smaller != "" {
+			picPath = h.downloadCover(ctx, smaller, trackID, stamp)
 		}
+		if picPath != "" && coverTooLarge(picPath) {
+			_ = os.Remove(picPath)
+			picPath = ""
+		}
+		if picPath == "" && h.Logger != nil {
+			h.Logger.Warn("skipping oversized cover", "track", trackID, "url", downloadURLForLog(coverURL))
+		}
+	}
+	if picPath == "" {
 		return "", ""
 	}
 
-	stat, statErr := os.Stat(picPath)
-	if statErr != nil || stat.Size() <= 0 {
-		if h.Logger != nil {
-			if statErr != nil {
-				h.Logger.Warn("failed to stat cover file", "track", trackID, "error", statErr)
-			} else {
-				h.Logger.Warn("cover file is empty", "track", trackID)
-			}
-		}
-		_ = os.Remove(picPath)
-		return "", ""
+	if stat, err := os.Stat(picPath); err == nil {
+		songInfo.PicSize = int(stat.Size())
 	}
-
-	songInfo.PicSize = int(stat.Size())
 	if cleanupList != nil {
 		*cleanupList = append(*cleanupList, picPath)
 	}
@@ -2277,6 +2276,34 @@ func (h *MusicHandler) prepareCoverFiles(ctx context.Context, track *platform.Tr
 	}
 
 	return picPath, resizePicPath
+}
+
+// downloadCover fetches a cover into the cache directory and returns its path,
+// or "" when it could not be fetched. The caller owns the file.
+func (h *MusicHandler) downloadCover(ctx context.Context, coverURL, trackID string, stamp int64) string {
+	picPath := filepath.Join(h.CacheDir, fmt.Sprintf("%d-%s", stamp, coverFileName(coverURL)))
+	if _, err := h.DownloadService.Download(ctx, &platform.DownloadInfo{URL: coverURL, Size: 0}, picPath, nil); err != nil {
+		_ = os.Remove(picPath)
+		if h.Logger != nil {
+			h.Logger.Warn("failed to download cover", "track", trackID, "url", downloadURLForLog(coverURL), "error", downloadErrorForLog(err))
+		}
+		return ""
+	}
+
+	stat, statErr := os.Stat(picPath)
+	if statErr != nil || stat.Size() <= 0 {
+		if h.Logger != nil {
+			if statErr != nil {
+				h.Logger.Warn("failed to stat cover file", "track", trackID, "error", statErr)
+			} else {
+				h.Logger.Warn("cover file is empty", "track", trackID)
+			}
+		}
+		_ = os.Remove(picPath)
+		return ""
+	}
+
+	return picPath
 }
 
 func (h *MusicHandler) embedTrackTags(ctx context.Context, plat platform.Platform, track *platform.Track, trackID string, info *platform.DownloadInfo, filePath, embedPicPath string) {
