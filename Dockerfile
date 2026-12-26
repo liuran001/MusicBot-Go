@@ -29,7 +29,6 @@ ENV HTTP_PROXY=${HTTP_PROXY} \
     GOSUMDB=${GOSUMDB}
 
 COPY go.mod go.sum ./
-COPY plugins/netease/recognize/embindlib/go.mod plugins/netease/recognize/embindlib/go.sum ./plugins/netease/recognize/embindlib/
 RUN go mod download
 
 COPY . .
@@ -47,8 +46,8 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 # ffmpeg-builder：从源码编译最小化 ffmpeg，仅启用 bot 实际用到的编解码/复用/滤镜，
 # 把 ffmpeg 从整包 apk 的 ~118MB 砍到 ~4MB（二进制静态链接 libav*/libsw*，运行时
 # 仅依赖 libmp3lame.so）。启用项经逐条核对 bot 全部 ffmpeg/ffprobe 调用得出：
-#   - 解码: flac/alac/aac/mp3/opus/vorbis + 各 PCM（识曲解码、soda 校验/重封装）
-#   - 编码: flac（soda 无损重写）、libmp3lame（识曲转 MP3）、pcm_f32le（识曲 f32le）、
+#   - 解码: flac/alac/aac/mp3/opus/vorbis + 各 PCM（识曲回退解码、soda 校验/重封装）
+#   - 编码: flac（soda 无损重写）、libmp3lame（识曲转 MP3）、pcm_f32le（识曲回退 f32le）、
 #           pcm_s16le（-f null 校验默认重编码）
 #   - 复用: flac / mov+ipod（m4a 重封装）/ mp3 / pcm_f32le（注意 -f f32le 的 configure
 #           组件名是 pcm_f32le 而非 f32le）/ null
@@ -99,7 +98,7 @@ RUN ./configure \
 RUN strip /usr/local/bin/ffmpeg /usr/local/bin/ffprobe
 
 # 单一镜像（原 lite/full 已合并）。命名为 full 以兼容 docker-compose.yml 的
-# `target: full`。精简后体积接近原 lite，但内置 ffmpeg + afp.wasm 听歌识曲。
+# `target: full`。精简后体积接近原 lite，但内置 ffmpeg 与纯 Go 听歌识曲。
 FROM alpine:${ALPINE_TAG} AS full
 ARG HTTP_PROXY
 ARG HTTPS_PROXY
@@ -117,18 +116,17 @@ ENV HTTP_PROXY=${HTTP_PROXY} \
     https_proxy=${https_proxy} \
     all_proxy=${all_proxy} \
     no_proxy=${no_proxy}
-LABEL org.opencontainers.image.description="MusicBot-Go：含 ffmpeg（精简）+ afp.wasm 听歌识曲，及 Apple Music 支持"
+LABEL org.opencontainers.image.description="MusicBot-Go：含 ffmpeg（精简）+ 纯 Go 听歌识曲，及 Apple Music 支持"
 RUN apk add --no-cache ca-certificates tzdata
 # 源码编译的最小 ffmpeg/ffprobe（静态链接 libav*/libsw*），运行时仅依赖 libmp3lame.so。
-# musl libc 由 alpine base 提供。/recognize 解码音频为 PCM、soda 无损重写/重封装均用它。
+# musl libc 由 alpine base 提供。/recognize 仅在原生解码器不支持的格式（如 M4A）上回退到它，soda 无损重写/重封装均用它。
 COPY --from=ffmpeg-builder /usr/local/bin/ffmpeg /usr/local/bin/ffmpeg
 COPY --from=ffmpeg-builder /usr/local/bin/ffprobe /usr/local/bin/ffprobe
 COPY --from=ffmpeg-builder /usr/lib/libmp3lame.so.0 /usr/lib/libmp3lame.so.0
 WORKDIR /app
 COPY --from=builder /out/MusicBot-Go /app/MusicBot-Go
-# config_example.ini 与 afp.wasm 均已通过 go:embed 编译进二进制：
-#   - afp.wasm 由 bot 通过 wazero 在进程内执行（纯 Go，无 Node.js）
-#   - 配置文件缺失时，bot 会用内置模板自动生成
+# config_example.ini 已通过 go:embed 编译进二进制，配置文件缺失时 bot 会用
+# 内置模板自动生成。
 # 这里仅保留示例配置供进容器参考，运行时不再依赖它。
 COPY config_example.ini /app/config_example.ini
 RUN mkdir -p /app/workdir

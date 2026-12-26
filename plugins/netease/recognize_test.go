@@ -1,128 +1,211 @@
 package netease
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-// TestRecognizeFingerprint exercises the full pure-Go fingerprint pipeline:
-// ffmpeg decode -> afp.wasm ExtractQueryFP (via wazero+embind) -> base64.
-// It is skipped when ffmpeg or the wasm module are unavailable so it stays
-// green in minimal CI environments.
-func TestRecognizeFingerprint(t *testing.T) {
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg not available")
-	}
-	if len(afpWasm) == 0 {
-		t.Fatal("afp.wasm not embedded into the binary")
-	}
+type roundTripFunc func(*http.Request) (*http.Response, error)
 
-	audio, err := os.ReadFile(filepath.Join("testdata", "recognize_tone.mp3"))
-	if err != nil {
-		t.Skipf("testdata audio missing: %v", err)
-	}
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-	svc := NewRecognizeService(0)
-	if err := svc.Start(context.Background()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer func() {
-		if err := svc.Stop(); err != nil {
-			t.Errorf("Stop: %v", err)
+// stubRecognizer answers every match request with body and stores the last
+// submitted form in the returned pointer.
+func stubRecognizer(t *testing.T, body string) (*Recognizer, *url.Values) {
+	t.Helper()
+	form := &url.Values{}
+	r := NewRecognizer()
+	r.client.HTTP.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
 		}
-	}()
-
-	ctx := context.Background()
-
-	pcm, err := decodePCM(ctx, audio)
-	if err != nil {
-		t.Fatalf("decodePCM: %v", err)
-	}
-	if len(pcm) < afpMinSamples {
-		t.Fatalf("decoded PCM too short: got %d samples, need >= %d", len(pcm), afpMinSamples)
-	}
-
-	first, err := svc.encodeFingerprint(ctx, pcm)
-	if err != nil {
-		t.Fatalf("encodeFingerprint: %v", err)
-	}
-	if len(first) == 0 {
-		t.Fatal("empty fingerprint")
-	}
-
-	// Golden value: byte-identical to the upstream ncm-audio-recognize JS
-	// reference (Node.js encode()) run on the same audio. Guards against
-	// regressions in the ffmpeg decode params or the WASM fingerprint path.
-	const golden = "uLsYcabnjbmgFsxqyv/mkSfnvs84rKhuzILZ1sIWCKFTmQrAiALs19gmp0mTLoUfTcwwQmCt3e91anpdOf7iou5mRUD//+7NrXebqT/4I47s0AfFN2tAoKqNQC9UwFGzNe27ltsCVc56fDNkT45g6M/Fv5F/KSCbMvCInoxwcq+DFgKZ47VPrX0ndfdY+eBqeCjhX2L8sYfkA0VT8Rgiyg=="
-	if first != golden {
-		t.Fatalf("fingerprint mismatch:\n  got=%s\n want=%s", first, golden)
-	}
-
-	// The fingerprint must be deterministic across repeated calls on the same
-	// engine instance (verifies WASM state is properly reset per call).
-	second, err := svc.encodeFingerprint(ctx, pcm)
-	if err != nil {
-		t.Fatalf("encodeFingerprint (2nd): %v", err)
-	}
-	if first != second {
-		t.Fatalf("fingerprint not deterministic:\n  1st=%s\n  2nd=%s", first, second)
-	}
-
-	t.Logf("fingerprint (%d base64 chars): %s", len(first), first)
+		if *form, err = url.ParseQuery(string(raw)); err != nil {
+			return nil, err
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    req,
+		}, nil
+	})
+	return r, form
 }
 
-// TestRecognizeAudioTooShort verifies the short-audio guard rejects input that
-// cannot fill the fingerprint window without invoking the WASM module.
-func TestRecognizeAudioTooShort(t *testing.T) {
-	svc := NewRecognizeService(0)
-	// Not started; a too-short PCM slice must fail before reaching the engine.
-	_, err := svc.encodeFingerprint(context.Background(), make([]float32, 1000))
-	if err == nil {
-		t.Fatal("expected error for unstarted service / short input")
+func readTestAudio(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+const matchBody = `{"code":200,"data":{"result":[{"song":{"id":458697809,"name":"a"}},{"song":{"id":2}}]}}`
+
+// TestRecognizeWithoutFFmpeg runs with an empty PATH to prove that the formats
+// Telegram normally delivers need no external program. The 3-second voice note
+// also covers clips the former fixed 4s+6s window rejected as too short.
+func TestRecognizeWithoutFFmpeg(t *testing.T) {
+	t.Setenv("PATH", "")
+	for _, tc := range []struct{ file, duration string }{
+		{"recognize_voice.ogg", "3"},
+		{"recognize_tone.mp3", "12"},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			r, form := stubRecognizer(t, matchBody)
+			got, err := r.Recognize(context.Background(), readTestAudio(t, tc.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Platform != "netease" || got.TrackID != "458697809" || got.URL != "https://music.163.com/song/458697809" {
+				t.Errorf("unexpected result: %+v", got)
+			}
+			if d := form.Get("duration"); d != tc.duration {
+				t.Errorf("duration = %q, want %q", d, tc.duration)
+			}
+			if form.Get("rawdata") == "" {
+				t.Error("no fingerprint submitted")
+			}
+		})
 	}
 }
 
-// TestDecodePCMHonoursDecodeWindow proves the decode is bounded: a long upload
-// must not be materialised in full, yet must still yield the samples the
-// fingerprint reads. Before the -t bound, a 40-minute upload decoded to
-// hundreds of megabytes of PCM only to have all but the first ten seconds
-// discarded.
-func TestDecodePCMHonoursDecodeWindow(t *testing.T) {
+func TestRecognizeFallsBackToFFmpeg(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg not available")
 	}
-
-	// 120s of tone: an order of magnitude more than the decode window.
-	const sourceSeconds = 120
-	gen := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error",
-		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=120",
-		"-f", "ogg", "-acodec", "libvorbis", "pipe:1")
-	encoded, err := gen.Output()
+	// ADTS AAC is not covered by the native decoders.
+	aac, err := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=60",
+		"-c:a", "aac", "-f", "adts", "pipe:1").Output()
 	if err != nil {
 		t.Skipf("cannot synthesise test audio: %v", err)
 	}
+	if _, err := decodeNative(aac); err == nil {
+		t.Fatal("native decoder unexpectedly accepted AAC")
+	}
 
-	pcm, err := decodePCM(context.Background(), encoded)
+	audio, err := decodeAudio(context.Background(), aac)
 	if err != nil {
-		t.Fatalf("decodePCM: %v", err)
+		t.Fatal(err)
+	}
+	// The decode must stay bounded instead of covering the whole upload.
+	if n := len(audio.PCM); n < 16*recognizeFallbackRate || n > (recognizeDecodeSeconds+1)*recognizeFallbackRate {
+		t.Errorf("decoded %d samples, want about %d seconds", n, recognizeDecodeSeconds)
+	}
+	r, form := stubRecognizer(t, matchBody)
+	if _, err := r.Recognize(context.Background(), aac); err != nil {
+		t.Fatal(err)
+	}
+	if d := form.Get("duration"); d != "15" {
+		t.Errorf("duration = %q, want 15", d)
+	}
+}
+
+func TestRecognizeRejectsUnmatchedResponses(t *testing.T) {
+	voice := readTestAudio(t, "recognize_voice.ogg")
+	for name, body := range map[string]string{
+		"null data":    `{"code":200,"data":null}`,
+		"null result":  `{"code":200,"data":{"result":null}}`,
+		"empty result": `{"code":200,"data":{"result":[]}}`,
+		"error code":   `{"code":400,"message":"bad request"}`,
+		"not json":     `<html>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _ := stubRecognizer(t, body)
+			if got, err := r.Recognize(context.Background(), voice); err == nil {
+				t.Fatalf("expected an error, got %+v", got)
+			}
+		})
+	}
+}
+
+// TestRecognizeRejectsMalformedAudio feeds damaged uploads through the native
+// decoders; they must produce an error or a result, never a panic.
+func TestRecognizeRejectsMalformedAudio(t *testing.T) {
+	t.Setenv("PATH", "")
+	r, _ := stubRecognizer(t, matchBody)
+	for name, data := range map[string][]byte{
+		"empty":   nil,
+		"unknown": []byte("not audio at all"),
+		"ogg":     []byte("OggS"),
+		"id3":     []byte("ID3"),
+	} {
+		if _, err := r.Recognize(context.Background(), data); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
 	}
 
-	if len(pcm) < afpMinSamples {
-		t.Fatalf("decoded %d samples, fingerprint needs at least %d", len(pcm), afpMinSamples)
+	voice := readTestAudio(t, "recognize_voice.ogg")
+	for i := 0; i < len(voice); i += 37 {
+		damaged := append([]byte(nil), voice...)
+		damaged[i] ^= 0xff
+		_, _ = r.Recognize(context.Background(), damaged)
 	}
-	// Allow one second of container slack above the requested window, but the
-	// result must be nowhere near the full source length.
-	maxExpected := (afpDecodeSeconds + 1) * afpSampleRate
-	if len(pcm) > maxExpected {
-		t.Fatalf("decoded %d samples (~%ds); decode window of %ds was not applied",
-			len(pcm), len(pcm)/afpSampleRate, afpDecodeSeconds)
+}
+
+// TestNativeDecoderRejectsForgedHeaders covers headers whose size fields would
+// make the native decoders allocate gigabytes, which cannot be recovered from.
+func TestNativeDecoderRejectsForgedHeaders(t *testing.T) {
+	voice := readTestAudio(t, "recognize_voice.ogg")
+	if err := checkNativeInput(voice); err != nil {
+		t.Fatalf("valid voice note rejected: %v", err)
 	}
-	if len(pcm) >= sourceSeconds*afpSampleRate {
-		t.Fatalf("decoded the entire %ds source (%d samples)", sourceSeconds, len(pcm))
+	tags := bytes.Index(voice, []byte("OpusTags"))
+	if tags < 0 {
+		t.Fatal("fixture has no OpusTags packet")
 	}
-	t.Logf("decoded %d samples (~%.1fs) from a %ds source; window=%ds, needed=%d",
-		len(pcm), float64(len(pcm))/afpSampleRate, sourceSeconds, afpDecodeSeconds, afpMinSamples)
+	vendor := int(binary.LittleEndian.Uint32(voice[tags+8:]))
+	forged := bytes.Clone(voice)
+	binary.LittleEndian.PutUint32(forged[tags+12+vendor:], 0xffffffff)
+	// Checksums are recomputed by an attacker, so the check must not rely on them.
+	fixOggChecksum(forged, bytes.LastIndex(forged[:tags], []byte("OggS")))
+
+	for name, tc := range map[string]struct {
+		data []byte
+		want string
+	}{
+		"opus comment count": {forged, "comment count"},
+		"id3 size":           {[]byte("ID3\x03\x00\x00\xff\xff\xff\xff\xff\xfb"), "ID3 tag"},
+		"wav":                {[]byte("RIFF\x00\x00\x00\x00WAVEfmt "), "no native decoder"},
+		"flac":               {[]byte("fLaC\x00\x00\x00\x22"), "no native decoder"},
+		"vorbis":             {[]byte("OggS\x00\x02\x01vorbis"), "not opus"},
+	} {
+		if _, err := decodeNative(tc.data); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error = %v, want it to mention %q", name, err, tc.want)
+		}
+	}
+}
+
+// fixOggChecksum recomputes the CRC of the Ogg page starting at offset.
+func fixOggChecksum(data []byte, offset int) {
+	page := data[offset:]
+	size := 27 + int(page[26])
+	for _, n := range page[27:size] {
+		size += int(n)
+	}
+	clear(page[22:26])
+	var crc uint32
+	for _, b := range page[:size] {
+		crc ^= uint32(b) << 24
+		for range 8 {
+			if crc&0x80000000 != 0 {
+				crc = crc<<1 ^ 0x04c11db7
+			} else {
+				crc <<= 1
+			}
+		}
+	}
+	binary.LittleEndian.PutUint32(page[22:], crc)
 }

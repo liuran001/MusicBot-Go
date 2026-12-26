@@ -51,7 +51,7 @@ func (h *RecognizeHandler) Handle(ctx context.Context, b *telego.Bot, update *te
 	ensureDir(h.CacheDir)
 
 	// Recognition is the single most expensive op (Telegram file download +
-	// ffmpeg transcode + external fingerprint API, then a chained download), so
+	// decode + external fingerprint API, then a chained download), so
 	// throttle it before any of that work begins. Platform is unknown until after
 	// recognition, so this keys on user + global only.
 	var recognizeUserID int64

@@ -49,7 +49,7 @@ MusicBot-Go/
 └── plugins/                     # 平台插件
     ├── all/                     # 插件聚合 (空白导入，决定编译进哪些平台)
     ├── scripts/                 # 动态脚本插件 (PluginScriptDir, yaegi 解释执行)
-    ├── netease/                 # 网易云音乐（含 recognize/ 纯 Go 识曲，wazero + afp.wasm）
+    ├── netease/                 # 网易云音乐（含纯 Go 听歌识曲）
     ├── qqmusic/                 # QQ 音乐
     ├── kugou/                   # 酷狗音乐（含概念版扫码登录）
     ├── kuwo/                    # 酷我音乐（多档位实测校验）
@@ -81,7 +81,7 @@ main.go
              ├─> 创建 Telegram Bot
              ├─> 注册命令处理器
              ├─> 按语言注册命令菜单与 Bot 简介 (SetMyCommands)
-             ├─> 初始化识曲运行时 (wazero 加载内嵌 afp.wasm)
+             ├─> 启动识曲服务（进程内纯 Go，无外部运行时）
              └─> 启动 Bot 轮询
 ```
 
@@ -352,7 +352,7 @@ CREATE TABLE group_settings (
 - **HTTP 客户端**: hashicorp/go-retryablehttp
 - **熔断器**: sony/gobreaker
 - **动态插件**: github.com/traefik/yaegi（解释执行脚本插件）
-- **WASM 运行时**: wazero + wazero-emscripten-embind（识曲指纹，纯 Go 无需 Node.js）
+- **听歌识曲**: NeteaseCloudMusic-Audio-Recognize-Reverse（纯 Go 解码与指纹）
 - **DRM**: github.com/iyear/gowidevine（Apple Music / Spotify 的 Widevine 解密）
 - **音频处理**: Eyevinn/mp4ff、mewkiz/flac、go-flac、go.senan.xyz/taglib
 - **网易云 API**: 网易云私有 EAPI 实现位于 `plugins/netease`
