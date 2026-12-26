@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,7 +25,7 @@ type Client struct {
 	logger     bot.Logger
 
 	// visitorData is harvested from a youtube.com/watch page and sent as the
-	// X-Goog-Visitor-Id header on ANDROID_VR /player requests. Without it the
+	// X-Goog-Visitor-Id header on /player requests. Without it the
 	// request is bot-flagged ("Sign in to confirm you're not a bot"). It is
 	// cached across calls and refreshed on demand.
 	visitorMu   sync.Mutex
@@ -66,32 +67,13 @@ func (c *Client) SetAPIProxy(cfg httpproxy.Config) error {
 	return nil
 }
 
-// webContext / iosContext build the per-request client contexts.
+// webContext builds the WEB_REMIX context for search / metadata / lyrics.
 func webContext() innertubeContext {
 	return innertubeContext{Client: clientInfo{
 		ClientName:    webRemixClientName,
 		ClientVersion: webRemixClientVersion,
 		Hl:            "en",
 		Gl:            "US",
-	}}
-}
-
-// androidVRContext builds the ANDROID_VR client context used for downloads. The
-// extra device fields and matching userAgent mirror exactly what yt-dlp sends;
-// a bare context (clientName/version only) gets bot-flagged with "Sign in to
-// confirm you're not a bot", so all fields below are load-bearing.
-func androidVRContext() innertubeContext {
-	return innertubeContext{Client: clientInfo{
-		ClientName:        androidVRClientName,
-		ClientVersion:     androidVRClientVersion,
-		Hl:                "en",
-		Gl:                "US",
-		DeviceMake:        "Oculus",
-		DeviceModel:       "Quest 3",
-		OsName:            "Android",
-		OsVersion:         "12L",
-		AndroidSDKVersion: 32,
-		UserAgent:         androidVRUserAgent,
 	}}
 }
 
@@ -121,7 +103,7 @@ func (c *Client) post(ctx context.Context, base, endpoint string, payload any, u
 	if c.cookie != "" {
 		req.Header.Set("Cookie", c.cookie)
 	}
-	// Per-call overrides (e.g. the ANDROID_VR player call sends its own Origin and
+	// Per-call overrides (e.g. the player call sends its own Origin and
 	// an X-Goog-Visitor-Id, and must NOT carry the music.youtube.com origin).
 	for k, v := range extraHeaders {
 		req.Header.Set(k, v)
@@ -184,7 +166,7 @@ func (c *Client) Search(ctx context.Context, query string, limit int) ([]platfor
 	return tracks, nil
 }
 
-// GetTrack returns track metadata from the IOS /player videoDetails (which also
+// GetTrack returns track metadata from the /player videoDetails (which also
 // gives a thumbnail and duration). It does not fetch a stream URL.
 func (c *Client) GetTrack(ctx context.Context, videoID string) (*platform.Track, error) {
 	pr, err := c.player(ctx, videoID)
@@ -192,6 +174,10 @@ func (c *Client) GetTrack(ctx context.Context, videoID string) (*platform.Track,
 		return nil, err
 	}
 	if pr == nil || strings.TrimSpace(pr.VideoDetails.VideoID) == "" {
+		if isBotFlagged(pr) {
+			// The video may well exist; YouTube just refused to tell us.
+			return nil, platform.NewUnavailableError(platformName, "track", videoID)
+		}
 		return nil, platform.ErrNotFound
 	}
 	track := &platform.Track{
@@ -209,7 +195,7 @@ func (c *Client) GetTrack(ctx context.Context, videoID string) (*platform.Track,
 }
 
 // GetDownloadInfo resolves a directly-downloadable audio stream for videoID.
-// The iOS client context returns adaptiveFormats whose URLs are NOT cipher-
+// The playerClients return adaptiveFormats whose URLs are NOT cipher-
 // protected, so the bot's DownloadService can fetch them directly. When only
 // ciphered URLs are present (rare for music), it returns ErrUnavailable.
 func (c *Client) GetDownloadInfo(ctx context.Context, videoID string, quality platform.Quality) (*platform.DownloadInfo, error) {
@@ -240,14 +226,12 @@ func (c *Client) GetDownloadInfo(ctx context.Context, videoID string, quality pl
 		Bitrate: bestBitrate(best) / 1000,
 		Quality: qualityFromBitrate(bestBitrate(best)),
 		Size:    parseInt64(best.ContentLength),
-		// The stream URL was minted for the ANDROID_VR client context; fetch it
-		// with a matching User-Agent so googlevideo doesn't reject the download.
-		Headers: map[string]string{"User-Agent": androidVRUserAgent},
-		// googlevideo still rejects HEAD, plain GET, and open-ended ("bytes=0-")
-		// requests; it serves only bounded Range chunks. Unlike the IOS client's
-		// PO-Token-walled URLs (which 403 at any offset!=0), the ANDROID_VR URL
-		// serves arbitrary byte ranges, so chunked download succeeds end to end.
-		// Keep the cap to force the bounded-Range path the downloader needs.
+		// Fetch the stream with the User-Agent of the client it was minted for, so
+		// googlevideo doesn't reject the download.
+		Headers: map[string]string{"User-Agent": pr.userAgent},
+		// googlevideo rejects HEAD, plain GET, and open-ended ("bytes=0-")
+		// requests; it serves only bounded Range chunks. Keep the cap to force the
+		// bounded-Range path the downloader needs.
 		MaxChunkSize: googleVideoMaxChunk,
 	}
 	if secs := parseInt64(pr.StreamingData.ExpiresInSeconds); secs > 0 {
@@ -258,7 +242,7 @@ func (c *Client) GetDownloadInfo(ctx context.Context, videoID string, quality pl
 }
 
 // getVisitorData harvests a visitorData token from a youtube.com/watch page and
-// caches it. The ANDROID_VR /player request must carry this as the
+// caches it. The /player request must carry this as the
 // X-Goog-Visitor-Id header or YouTube bot-flags it ("Sign in to confirm you're
 // not a bot"). yt-dlp does the same initial watch-page fetch. The token is
 // stable for a long time, so we cache it and only refetch when empty or when a
@@ -327,47 +311,67 @@ func extractVisitorData(html string) string {
 	return token
 }
 
-// player calls /player with the ANDROID_VR context. That client's googlevideo
-// stream URLs are not behind the PO Token wall (arbitrary byte ranges return
-// 206 even on a YouTube-flagged IP, unlike the IOS client whose URLs 403 past
-// the first ~1 MiB), and they are direct/un-ciphered (no JS player needed). The
-// extra envelope fields (thirdParty/user/request + playbackContext) mirror
-// yt-dlp; a bare context gets bot-flagged.
+// player calls /player with each of playerClients in turn and returns the first
+// response that carries a downloadable audio stream. When none does, it returns
+// the most informative response so callers can still use the video details or
+// report the playability status.
 func (c *Client) player(ctx context.Context, videoID string) (*playerResponse, error) {
 	videoID = strings.TrimSpace(videoID)
 	if videoID == "" {
 		return nil, platform.ErrNotFound
 	}
-	// ANDROID_VR /player is bot-flagged without a Visitor ID. Harvest one from a
+	// /player is bot-flagged without a Visitor ID. Harvest one from a
 	// youtube.com/watch page (cached) and send it as X-Goog-Visitor-Id, matching
-	// yt-dlp. If the first attempt comes back LOGIN_REQUIRED (typical bot-flag),
-	// the cached visitorData may be stale, so we refresh it once and retry.
-	pr, err := c.playerOnce(ctx, videoID, c.getVisitorData(ctx, false))
-	if err != nil {
-		return nil, err
-	}
-	if isBotFlagged(pr) {
-		if refreshed := c.getVisitorData(ctx, true); refreshed != "" {
-			if pr2, err2 := c.playerOnce(ctx, videoID, refreshed); err2 == nil {
-				return pr2, nil
+	// yt-dlp. A LOGIN_REQUIRED answer (typical bot-flag) may just mean the cached
+	// visitorData is stale, so refresh it once per call and retry.
+	visitor := c.getVisitorData(ctx, false)
+	refreshed := false
+
+	var fallback *playerResponse
+	var lastErr error
+	for _, client := range playerClients {
+		pr, err := c.playerOnce(ctx, client, videoID, visitor)
+		if err == nil && isBotFlagged(pr) && !refreshed {
+			refreshed = true
+			if fresh := c.getVisitorData(ctx, true); fresh != "" {
+				visitor = fresh
+				if retry, retryErr := c.playerOnce(ctx, client, videoID, visitor); retryErr == nil {
+					pr = retry
+				}
 			}
 		}
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, platform.ErrRateLimited) {
+				return nil, err
+			}
+			lastErr = err
+			continue
+		}
+		if hasPlayableAudio(pr) {
+			return pr, nil
+		}
+		if fallback == nil || (fallback.VideoDetails.VideoID == "" && pr.VideoDetails.VideoID != "") {
+			fallback = pr
+		}
 	}
-	return pr, nil
+	if fallback != nil {
+		return fallback, nil
+	}
+	return nil, lastErr
 }
 
-// playerOnce performs a single ANDROID_VR /player call with the given visitor
-// ID. visitor may be empty (best-effort).
-func (c *Client) playerOnce(ctx context.Context, videoID, visitor string) (*playerResponse, error) {
-	vrCtx := androidVRContext()
-	if visitor != "" {
-		vrCtx.Client.VisitorData = visitor
+// playerOnce performs a single /player call as the given client with the given
+// visitor ID. visitor may be empty (best-effort).
+func (c *Client) playerOnce(ctx context.Context, client playerClient, videoID, visitor string) (*playerResponse, error) {
+	playerCtx := innertubeContext{
+		Client:     client.info,
+		ThirdParty: &thirdPartyInfo{EmbedURL: "https://www.youtube.com"},
+		User:       &userInfo{LockedSafetyMode: false},
+		Request:    &requestInfo{UseSSL: true, InternalExperimentFlags: []string{}, ConsistencyTokenJars: []string{}},
 	}
-	vrCtx.ThirdParty = &thirdPartyInfo{EmbedURL: "https://www.youtube.com"}
-	vrCtx.User = &userInfo{LockedSafetyMode: false}
-	vrCtx.Request = &requestInfo{UseSSL: true, InternalExperimentFlags: []string{}, ConsistencyTokenJars: []string{}}
+	playerCtx.Client.VisitorData = visitor
 	payload := playerRequest{
-		Context:        vrCtx,
+		Context:        playerCtx,
 		VideoID:        videoID,
 		RacyOK:         true,
 		ContentCheckOK: true,
@@ -375,11 +379,15 @@ func (c *Client) playerOnce(ctx context.Context, videoID, visitor string) (*play
 			ContentPlaybackContext: contentPlaybackContextInfo{HTML5Preference: "HTML5_PREF_WANTS"},
 		},
 	}
-	headers := map[string]string{"Origin": "https://www.youtube.com"}
+	headers := map[string]string{
+		"Origin":                   "https://www.youtube.com",
+		"X-YouTube-Client-Name":    client.headerID,
+		"X-YouTube-Client-Version": client.info.ClientVersion,
+	}
 	if visitor != "" {
 		headers["X-Goog-Visitor-Id"] = visitor
 	}
-	data, err := c.post(ctx, innerTubeBaseVideo, "player", payload, androidVRUserAgent, headers)
+	data, err := c.post(ctx, innerTubeBaseVideo, "player", payload, client.info.UserAgent, headers)
 	if err != nil {
 		return nil, err
 	}
@@ -387,7 +395,21 @@ func (c *Client) playerOnce(ctx context.Context, videoID, visitor string) (*play
 	if err := json.Unmarshal(data, &pr); err != nil {
 		return nil, err
 	}
+	pr.userAgent = client.info.UserAgent
 	return &pr, nil
+}
+
+// hasPlayableAudio reports whether a player response is OK and offers at least
+// one audio stream with a direct URL.
+func hasPlayableAudio(pr *playerResponse) bool {
+	if pr == nil {
+		return false
+	}
+	if status := strings.ToUpper(strings.TrimSpace(pr.PlayabilityStatus.Status)); status != "" && status != "OK" {
+		return false
+	}
+	return selectAudioFormat(pr.StreamingData.AdaptiveFormats, platform.QualityHigh) != nil ||
+		selectAudioFormat(pr.StreamingData.Formats, platform.QualityHigh) != nil
 }
 
 // isBotFlagged reports whether a player response is the "Sign in to confirm
