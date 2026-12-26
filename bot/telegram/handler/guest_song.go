@@ -300,13 +300,7 @@ func (h *GuestModeHandler) fetchAndEditGuestLyric(ctx context.Context, b *telego
 
 	baseName := lh.buildLyricBaseName(ctx, plat, trackID)
 	// An inline message carries no chat, so the requester's own settings apply.
-	defaultFormat := lh.resolveDefaultLyricFormat(ctx, privateLyricScope(requesterID))
-	state := lyricRenderState{
-		format:             defaultFormat,
-		defaultFormat:      defaultFormat,
-		includeTranslation: lyricFormatDefaultTranslation(defaultFormat),
-		includeRoma:        false,
-	}
+	state := lh.defaultLyricRenderState(ctx, privateLyricScope(requesterID))
 	lh.editLyricDocumentInlineState(ctx, b, inlineMessageID, lyrics, baseName, platformName, trackID, state, requesterID)
 }
 

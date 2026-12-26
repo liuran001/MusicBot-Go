@@ -344,15 +344,7 @@ func (h *LyricCallbackHandler) handleSearchResultCallback(ctx context.Context, b
 
 	lh := h.newLyricHandler()
 	baseName := lh.buildLyricBaseName(ctx, plat, trackID)
-	defaultFormat := lh.resolveDefaultLyricFormat(ctx, lyricScopeFromCallback(query, chatID, requesterID))
-	format := defaultFormat
-	state := lyricRenderState{
-		format:             format,
-		defaultFormat:      defaultFormat,
-		includeTranslation: lyricFormatDefaultTranslation(format),
-		includeRoma:        false,
-		showSettings:       false,
-	}
+	state := lh.defaultLyricRenderState(ctx, lyricScopeFromCallback(query, chatID, requesterID))
 
 	if inlineMessageID != "" {
 		lh.editLyricDocumentInlineState(ctx, b, inlineMessageID, lyrics, baseName, platformName, trackID, state, requesterID)
@@ -505,10 +497,10 @@ func (h *LyricCallbackHandler) handleFormatCallback(ctx context.Context, b *tele
 	switch verb {
 	case "o":
 		// Expand the keyboard only — the document above is untouched. Toggles
-		// start from the format's defaults unless the user already set them.
+		// start from the saved defaults unless the button already carries them.
 		if !flagsOK {
-			state.includeTranslation = lyricFormatDefaultTranslation(format)
-			state.includeRoma = false
+			scope := lyricScopeFromCallback(query, chatID, payload.requesterID)
+			state.includeTranslation, state.includeRoma = h.newLyricHandler().resolveDefaultLyricFlags(ctx, scope, format)
 		}
 		if inlineMessageID != "" {
 			h.replaceInlineKeyboard(ctx, b, inlineMessageID, payload.platformName, payload.trackID, state, payload.requesterID)
@@ -701,7 +693,7 @@ func lyricScopeFromCallback(query *telego.CallbackQuery, chatID, requesterID int
 	if requesterID == 0 && query != nil {
 		requesterID = query.From.ID
 	}
-	if query != nil {
+	if query != nil && query.Message != nil {
 		if msg := query.Message.Message(); msg != nil {
 			return lyricScopeFor(string(msg.Chat.Type), msg.Chat.ID, requesterID)
 		}

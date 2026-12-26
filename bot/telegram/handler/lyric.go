@@ -179,7 +179,7 @@ func (h *LyricHandler) Handle(ctx context.Context, b *telego.Bot, update *telego
 	}
 	// Initial translation/roma toggles come from the persisted per-scope defaults,
 	// falling back to the per-format default when unset.
-	includeTranslation, includeRoma := h.resolveDefaultLyricFlags(ctx, message, format)
+	includeTranslation, includeRoma := h.resolveDefaultLyricFlags(ctx, lyricScopeFromMessage(message), format)
 	h.sendLyricDocument(ctx, b, message.Chat.ID, message.MessageID, lyrics, baseName, platformName, trackID, format, defaultFormat, includeTranslation, includeRoma, requesterID)
 }
 
@@ -404,14 +404,7 @@ func (h *LyricHandler) SendTrackLyrics(ctx context.Context, b *telego.Bot, chatT
 		return
 	}
 	baseName := h.buildLyricBaseName(ctx, plat, trackID)
-	defaultFormat := h.resolveDefaultLyricFormat(ctx, lyricScopeFor(chatType, chatID, requesterID))
-	state := lyricRenderState{
-		format:             defaultFormat,
-		defaultFormat:      defaultFormat,
-		includeTranslation: lyricFormatDefaultTranslation(defaultFormat),
-		includeRoma:        false,
-		showSettings:       false,
-	}
+	state := h.defaultLyricRenderState(ctx, lyricScopeFor(chatType, chatID, requesterID))
 	h.sendLyricDocumentState(ctx, b, chatID, replyToMessageID, lyrics, baseName, platformName, trackID, state, requesterID)
 }
 
@@ -433,23 +426,23 @@ func (h *LyricHandler) sendLyricDocument(ctx context.Context, b *telego.Bot, cha
 }
 
 // resolveDefaultLyricFlags resolves the initial translation/roma toggles for a
-// /lyric render: the persisted per-scope side-track defaults when set, otherwise
+// lyric render: the persisted per-scope side-track defaults when set, otherwise
 // the per-format defaults (document formats default translation on; roma always
 // defaults off). A nil stored pointer means "unset".
-func (h *LyricHandler) resolveDefaultLyricFlags(ctx context.Context, message *telego.Message, format string) (includeTranslation, includeRoma bool) {
+func (h *LyricHandler) resolveDefaultLyricFlags(ctx context.Context, scope lyricScope, format string) (includeTranslation, includeRoma bool) {
 	includeTranslation = lyricFormatDefaultTranslation(format)
 	includeRoma = false
-	if h.Repo == nil || message == nil {
+	if h == nil || h.Repo == nil {
 		return includeTranslation, includeRoma
 	}
 	var transPtr, romaPtr *bool
-	if message.Chat.Type != "private" {
-		if settings, err := h.Repo.GetGroupSettings(ctx, message.Chat.ID); err == nil && settings != nil {
+	if !scope.isPrivate {
+		if settings, err := h.Repo.GetGroupSettings(ctx, scope.chatID); err == nil && settings != nil {
 			transPtr = settings.DefaultLyricIncludeTranslation
 			romaPtr = settings.DefaultLyricIncludeRoma
 		}
-	} else if message.From != nil {
-		if settings, err := h.Repo.GetUserSettings(ctx, message.From.ID); err == nil && settings != nil {
+	} else if scope.userID != 0 {
+		if settings, err := h.Repo.GetUserSettings(ctx, scope.userID); err == nil && settings != nil {
 			transPtr = settings.DefaultLyricIncludeTranslation
 			romaPtr = settings.DefaultLyricIncludeRoma
 		}
@@ -461,6 +454,21 @@ func (h *LyricHandler) resolveDefaultLyricFlags(ctx context.Context, message *te
 		includeRoma = *romaPtr
 	}
 	return includeTranslation, includeRoma
+}
+
+// defaultLyricRenderState builds the initial (collapsed) render state for a
+// scope from its saved format and translation/roma defaults. Every entry point
+// that renders lyrics without explicit user choices must go through it, so the
+// saved /settings apply no matter how the lyrics were requested.
+func (h *LyricHandler) defaultLyricRenderState(ctx context.Context, scope lyricScope) lyricRenderState {
+	format := h.resolveDefaultLyricFormat(ctx, scope)
+	includeTranslation, includeRoma := h.resolveDefaultLyricFlags(ctx, scope, format)
+	return lyricRenderState{
+		format:             format,
+		defaultFormat:      format,
+		includeTranslation: includeTranslation,
+		includeRoma:        includeRoma,
+	}
 }
 
 // resolveDefaultLyricFormat resolves the per-scope default lyric format: group
