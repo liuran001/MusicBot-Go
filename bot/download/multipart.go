@@ -139,6 +139,12 @@ func createFile(path string, fill func(file *os.File) error) error {
 	return err
 }
 
+// RemoteSize asks the server for the exact size of a file without fetching it.
+func RemoteSize(ctx context.Context, url string, headers map[string]string) (int64, error) {
+	md := NewMultipartDownloader(nil, MultipartDownloadOptions{})
+	return md.probeSize(ctx, []string{url}, &platform.DownloadInfo{Headers: headers})
+}
+
 // probeSize asks the addresses in turn for the exact size of the file. A server
 // that does not answer HEAD (or answers it without a length) still has to name
 // the total in the Content-Range of a one-byte request.

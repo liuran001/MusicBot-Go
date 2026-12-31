@@ -7,7 +7,6 @@ import (
 	"html"
 	"io"
 	"math"
-	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 
 	"sort"
 
+	"github.com/liuran001/MusicBot-Go/bot/download"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
 )
 
@@ -209,7 +209,7 @@ func (b *BilibiliPlatform) CheckCookie(ctx context.Context) (platform.CookieChec
 		"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
 		"Referer":    "https://www.bilibili.com/",
 	}
-	size, err := probeContentLength(checkCtx, target.BaseURL, headers)
+	size, err := download.RemoteSize(checkCtx, target.BaseURL, headers)
 	if err != nil {
 		return platform.CookieCheckResult{OK: false, Message: fmt.Sprintf("音轨 id=%d 可用但大小探测失败: %v", targetAudioID, err)}, nil
 	}
@@ -1081,73 +1081,6 @@ func secondsToDuration(seconds float64) time.Duration {
 		ms = 0
 	}
 	return time.Duration(ms) * time.Millisecond
-}
-
-func probeContentLength(ctx context.Context, url string, headers map[string]string) (int64, error) {
-	headReq, err := http.NewRequestWithContext(ctx, http.MethodHead, url, nil)
-	if err != nil {
-		return 0, err
-	}
-	for k, v := range headers {
-		headReq.Header.Set(k, v)
-	}
-	if strings.TrimSpace(headReq.Header.Get("User-Agent")) == "" {
-		headReq.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-	}
-
-	headResp, headErr := http.DefaultClient.Do(headReq)
-	if headErr == nil {
-		defer headResp.Body.Close()
-		if headResp.ContentLength > 0 {
-			return headResp.ContentLength, nil
-		}
-	}
-
-	rangeReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		if headErr != nil {
-			return 0, headErr
-		}
-		return 0, err
-	}
-	for k, v := range headers {
-		rangeReq.Header.Set(k, v)
-	}
-	rangeReq.Header.Set("Range", "bytes=0-0")
-	if strings.TrimSpace(rangeReq.Header.Get("User-Agent")) == "" {
-		rangeReq.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-	}
-
-	rangeResp, err := http.DefaultClient.Do(rangeReq)
-	if err != nil {
-		if headErr != nil {
-			return 0, headErr
-		}
-		return 0, err
-	}
-	defer rangeResp.Body.Close()
-
-	if contentRange := strings.TrimSpace(rangeResp.Header.Get("Content-Range")); contentRange != "" {
-		parts := strings.Split(contentRange, "/")
-		if len(parts) == 2 {
-			totalStr := strings.TrimSpace(parts[1])
-			if totalStr != "" && totalStr != "*" {
-				total, parseErr := strconv.ParseInt(totalStr, 10, 64)
-				if parseErr == nil && total > 0 {
-					return total, nil
-				}
-			}
-		}
-	}
-
-	if rangeResp.ContentLength > 0 {
-		return rangeResp.ContentLength, nil
-	}
-
-	if headErr != nil {
-		return 0, headErr
-	}
-	return 0, nil
 }
 
 func formatLRCTimestamp(d time.Duration) string {
