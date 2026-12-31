@@ -2094,6 +2094,20 @@ func (h *MusicHandler) downloadAndPrepareFromPlatform(ctx context.Context, plat 
 		}
 	}
 
+	// The cover and the tags come from other servers, so they need not wait for
+	// the audio.
+	extras, stopExtras := h.fetchSongExtras(ctx, plat, track, trackID, info, stamp, songInfo)
+	defer func() {
+		// Without effect when the extras were collected below; otherwise nothing
+		// may write to the cache directory after this returns.
+		stopExtras()
+		if retErr != nil {
+			if cleanupErr := cleanupFiles(extras().cleanup...); cleanupErr != nil && h.Logger != nil {
+				h.Logger.Warn("failed to clean cover files", "trackID", trackID, "error", cleanupErr)
+			}
+		}
+	}()
+
 	if _, err := h.DownloadService.Download(ctx, info, filePath, progress); err != nil {
 		if cleanupErr := cleanupFiles(cleanupList...); cleanupErr != nil && h.Logger != nil {
 			h.Logger.Warn("failed to clean download artifacts", "path", filePath, "error", cleanupErr)
@@ -2115,7 +2129,9 @@ func (h *MusicHandler) downloadAndPrepareFromPlatform(ctx context.Context, plat 
 	deriveBitrateFromFile(filePath, songInfo)
 	h.verifyPreparedAppleMusicQuality(plat, filePath, songInfo, trackID)
 
-	picPath, resizePicPath := h.prepareCoverFiles(ctx, track, trackID, stamp, songInfo, &cleanupList)
+	extra := extras()
+	cleanupList = append(cleanupList, extra.cleanup...)
+	picPath, resizePicPath := extra.picPath, extra.resizedPicPath
 
 	embedPicPath := picPath
 	thumbPicPath := picPath
@@ -2147,7 +2163,7 @@ func (h *MusicHandler) downloadAndPrepareFromPlatform(ctx context.Context, plat 
 	}
 	cleanupList = append(cleanupList, filePath, finalDir)
 
-	h.embedTrackTags(ctx, plat, track, trackID, info, filePath, embedPicPath)
+	h.embedTrackTags(plat, trackID, extra.tags, filePath, embedPicPath)
 	songInfo.AudioLanguage = ""
 	if isAppleMusicPlatform(songInfo.Platform) && songInfo.MetadataLanguage != "" {
 		if h.ID3Service == nil {
@@ -2270,29 +2286,64 @@ func (h *MusicHandler) downloadCover(ctx context.Context, coverURL, trackID stri
 	return picPath
 }
 
-func (h *MusicHandler) embedTrackTags(ctx context.Context, plat platform.Platform, track *platform.Track, trackID string, info *platform.DownloadInfo, filePath, embedPicPath string) {
-	if h == nil || h.ID3Service == nil {
-		return
-	}
+// songExtras is what goes with the audio of a song.
+type songExtras struct {
+	picPath, resizedPicPath string
+	tags                    *id3.TagData
+	cleanup                 []string
+}
 
-	var tagData *id3.TagData
-	if h.TagProviders != nil {
-		if provider, ok := h.TagProviders[plat.Name()]; ok && provider != nil {
-			var tagErr error
-			tagData, tagErr = provider.GetTagData(ctx, track, info)
-			if tagErr != nil {
-				if h.Logger != nil {
-					h.Logger.Error("failed to get tag data", "platform", plat.Name(), "trackID", trackID, "error", tagErr)
+// fetchSongExtras starts fetching the cover and the tags. wait returns them once
+// both are there; stop gives up on what is still missing. songInfo.PicSize may
+// only be read after wait.
+func (h *MusicHandler) fetchSongExtras(ctx context.Context, plat platform.Platform, track *platform.Track, trackID string, info *platform.DownloadInfo, stamp int64, songInfo *botpkg.SongInfo) (wait func() songExtras, stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	infoCopy := *info // the download updates the original
+	var (
+		extras  songExtras
+		pending sync.WaitGroup
+	)
+	start := func(what string, fetch func()) {
+		pending.Go(func() {
+			defer func() {
+				if recovered := recover(); recovered != nil && h.Logger != nil {
+					h.Logger.Error("fetch "+what+" panic", "trackID", trackID, "error", recovered, "stack", string(debug.Stack()))
 				}
-				tagData = nil
-			}
+			}()
+			fetch()
+		})
+	}
+	start("cover", func() {
+		extras.picPath, extras.resizedPicPath = h.prepareCoverFiles(ctx, track, trackID, stamp, songInfo, &extras.cleanup)
+	})
+	start("tags", func() {
+		extras.tags = h.trackTags(ctx, plat, track, trackID, &infoCopy)
+	})
+	wait = func() songExtras {
+		pending.Wait()
+		return extras
+	}
+	return wait, cancel
+}
+
+func (h *MusicHandler) trackTags(ctx context.Context, plat platform.Platform, track *platform.Track, trackID string, info *platform.DownloadInfo) *id3.TagData {
+	if h.ID3Service == nil {
+		return nil
+	}
+	if provider := h.TagProviders[plat.Name()]; provider != nil {
+		tagData, err := provider.GetTagData(ctx, track, info)
+		if err == nil && tagData != nil {
+			return tagData
+		}
+		if err != nil && ctx.Err() == nil && h.Logger != nil {
+			h.Logger.Error("failed to get tag data", "platform", plat.Name(), "trackID", trackID, "error", err)
 		}
 	}
+	return h.buildFallbackTagData(ctx, plat, track)
+}
 
-	if tagData == nil {
-		tagData = h.buildFallbackTagData(ctx, plat, track, embedPicPath)
-	}
-	if tagData == nil {
+func (h *MusicHandler) embedTrackTags(plat platform.Platform, trackID string, tagData *id3.TagData, filePath, embedPicPath string) {
+	if h == nil || h.ID3Service == nil || tagData == nil {
 		return
 	}
 	if err := h.ID3Service.EmbedTags(filePath, tagData, embedPicPath); err != nil && h.Logger != nil {
@@ -4016,7 +4067,7 @@ func deriveBitrateFromFile(filePath string, songInfo *botpkg.SongInfo) {
 	songInfo.MusicSize = int(fileSizeBytes)
 }
 
-func (h *MusicHandler) buildFallbackTagData(ctx context.Context, plat platform.Platform, track *platform.Track, picPath string) *id3.TagData {
+func (h *MusicHandler) buildFallbackTagData(ctx context.Context, plat platform.Platform, track *platform.Track) *id3.TagData {
 	if track == nil {
 		return nil
 	}

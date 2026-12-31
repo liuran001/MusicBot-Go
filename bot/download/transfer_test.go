@@ -173,3 +173,32 @@ func (w *crawlingWriter) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// Progress edits a Telegram message, which may take seconds; the transfer must
+// go on meanwhile, and no report may arrive after Download has returned.
+func TestSlowProgressDoesNotHoldUpDownload(t *testing.T) {
+	service := NewDownloadService(DownloadServiceOptions{})
+	finished := make(chan struct{})
+	var reports []int64
+	info := &platform.DownloadInfo{URL: "test://audio", Downloader: func(_ context.Context, _ *platform.DownloadInfo, _ string, progress func(int64, int64)) (int64, error) {
+		for i := range int64(100) {
+			progress(i+1, 100)
+		}
+		close(finished)
+		return 100, nil
+	}}
+	_, err := service.Download(context.Background(), info, filepath.Join(t.TempDir(), "song"), func(written, _ int64) {
+		select {
+		case <-finished:
+		case <-time.After(10 * time.Second):
+			t.Error("the download waited for progress")
+		}
+		reports = append(reports, written)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reports) == 0 || len(reports) > 2 || reports[len(reports)-1] != 100 {
+		t.Fatalf("reports = %v", reports)
+	}
+}

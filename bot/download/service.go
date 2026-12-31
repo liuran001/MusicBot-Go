@@ -303,6 +303,8 @@ func (s *DownloadService) Download(ctx context.Context, info *platform.DownloadI
 	if err := os.MkdirAll(filepath.Dir(destPath), os.ModePerm); err != nil {
 		return 0, err
 	}
+	progress, finish := backgroundProgress(progress)
+	defer finish()
 	if info.Downloader != nil {
 		return info.Downloader(ctx, info, destPath, progress)
 	}

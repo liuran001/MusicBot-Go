@@ -1,12 +1,15 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -117,40 +120,89 @@ func TestSendMusicDirectRejectsUnverifiedAudio(t *testing.T) {
 	}
 }
 
-type audioValidationTagProvider func() (*id3.TagData, error)
+type tagProviderFunc func(ctx context.Context) (*id3.TagData, error)
 
-func (f audioValidationTagProvider) GetTagData(context.Context, *platform.Track, *platform.DownloadInfo) (*id3.TagData, error) {
-	return f()
+func (f tagProviderFunc) GetTagData(ctx context.Context, _ *platform.Track, _ *platform.DownloadInfo) (*id3.TagData, error) {
+	return f(ctx)
+}
+
+// damagingLogger truncates the song when it has reached its final path, which
+// models a metadata step that damages an otherwise complete file.
+type damagingLogger struct {
+	*downloadLogCapture
+	damaged bool
+}
+
+func (l *damagingLogger) Debug(msg string, args ...any) {
+	if msg == "prepared media final path" {
+		l.damaged = os.WriteFile(args[1].(string), []byte("corrupted during tagging"), 0600) == nil
+	}
 }
 
 func TestPrepareValidatesFinalFileAfterTagProcessing(t *testing.T) {
 	payload := preparedAudioWAV(t)
-	cacheDir := t.TempDir()
-	providerCalled := false
+	logger := &damagingLogger{downloadLogCapture: &downloadLogCapture{}}
 	h := &MusicHandler{
-		CacheDir:        cacheDir,
+		CacheDir:        t.TempDir(),
 		DownloadService: download.NewDownloadService(download.DownloadServiceOptions{}),
-		ID3Service:      id3.NewID3Service(nil),
-		TagProviders: map[string]id3.ID3TagProvider{"test": audioValidationTagProvider(func() (*id3.TagData, error) {
-			providerCalled = true
-			paths, err := filepath.Glob(filepath.Join(cacheDir, "*", "*.wav"))
-			if err != nil || len(paths) != 1 {
-				t.Fatalf("final media path: %v, %v", paths, err)
-			}
-			// Model a metadata step that damages an otherwise complete file.
-			if err := os.WriteFile(paths[0], []byte("corrupted during tagging"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			return &id3.TagData{Title: "Song"}, nil
-		})},
+		Logger:          logger,
 	}
 	info := &platform.DownloadInfo{URL: "test://audio", Format: "wav", Downloader: func(_ context.Context, _ *platform.DownloadInfo, path string, _ func(int64, int64)) (int64, error) {
 		return int64(len(payload)), os.WriteFile(path, payload, 0600)
 	}}
 	song := &botpkg.SongInfo{}
 	_, _, _, err := h.downloadAndPrepareFromPlatform(context.Background(), newStubPlatform("test"), &platform.Track{Title: "Song", Duration: time.Second}, "1", info, nil, nil, nil, song, nil)
-	if !providerCalled || !errors.Is(err, platform.ErrIncompleteAudio) || song.AudioValidated {
-		t.Fatalf("final file escaped verification: tags=%t validated=%t err=%v", providerCalled, song.AudioValidated, err)
+	if !logger.damaged || !errors.Is(err, platform.ErrIncompleteAudio) || song.AudioValidated {
+		t.Fatalf("final file escaped verification: damaged=%t validated=%t err=%v", logger.damaged, song.AudioValidated, err)
+	}
+}
+
+// The cover and the tags are fetched while the audio downloads. When the audio
+// fails they are given up and leave nothing behind.
+func TestPrepareFetchesCoverAndTagsDuringDownload(t *testing.T) {
+	cover := encodeTestCover(t, 640, 640)
+	coverServed := make(chan struct{})
+	var once sync.Once
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeContent(w, r, "cover.png", time.Time{}, bytes.NewReader(cover))
+		if r.Header.Get("Range") != "bytes=0-0" {
+			once.Do(func() { close(coverServed) })
+		}
+	}))
+	defer server.Close()
+
+	cacheDir := t.TempDir()
+	tagsAsked := make(chan struct{})
+	tagsStopped := false
+	h := &MusicHandler{
+		CacheDir:        cacheDir,
+		DownloadService: download.NewDownloadService(download.DownloadServiceOptions{}),
+		ID3Service:      id3.NewID3Service(nil),
+		TagProviders: map[string]id3.ID3TagProvider{"test": tagProviderFunc(func(ctx context.Context) (*id3.TagData, error) {
+			close(tagsAsked)
+			<-ctx.Done()
+			tagsStopped = true
+			return nil, ctx.Err()
+		})},
+	}
+	broken := errors.New("audio server is down")
+	info := &platform.DownloadInfo{URL: "test://audio", Format: "wav", Downloader: func(context.Context, *platform.DownloadInfo, string, func(int64, int64)) (int64, error) {
+		for name, started := range map[string]chan struct{}{"cover": coverServed, "tags": tagsAsked} {
+			select {
+			case <-started:
+			case <-time.After(10 * time.Second):
+				t.Errorf("%s waited for the audio", name)
+			}
+		}
+		return 0, broken
+	}}
+	track := &platform.Track{Title: "Song", Duration: time.Second, CoverURL: server.URL + "/cover.png"}
+	_, _, _, err := h.downloadAndPrepareFromPlatform(context.Background(), newStubPlatform("test"), track, "1", info, nil, nil, nil, &botpkg.SongInfo{}, nil)
+	if !errors.Is(err, broken) || !tagsStopped {
+		t.Fatalf("err = %v, tags stopped = %t", err, tagsStopped)
+	}
+	if files, err := os.ReadDir(cacheDir); err != nil || len(files) != 0 {
+		t.Fatalf("left behind: %v, %v", files, err)
 	}
 }
 
