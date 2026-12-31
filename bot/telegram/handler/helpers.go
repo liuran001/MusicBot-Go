@@ -555,28 +555,16 @@ func shouldResolveHost(host string, manager platform.Manager) bool {
 }
 
 func matchPlaylistURL(ctx context.Context, manager platform.Manager, text string) (platformName, playlistID string, matched bool) {
-	if manager == nil {
-		return "", "", false
-	}
-	urlStr := extractResolvedURL(ctx, manager, text)
-	if urlStr == "" {
-		return "", "", false
-	}
-	for _, name := range manager.List() {
-		plat := manager.Get(name)
-		if plat == nil {
-			continue
-		}
-		if matcher, ok := plat.(platform.PlaylistURLMatcher); ok {
-			if id, ok := matcher.MatchPlaylistURL(urlStr); ok {
-				return name, id, true
-			}
-		}
-	}
-	return "", "", false
+	return matchPlatformURL(ctx, manager, text, platform.PlaylistURLMatcher.MatchPlaylistURL)
 }
 
 func matchArtistURL(ctx context.Context, manager platform.Manager, text string) (platformName, artistID string, matched bool) {
+	return matchPlatformURL(ctx, manager, text, platform.ArtistURLMatcher.MatchArtistURL)
+}
+
+// matchPlatformURL asks the platforms that implement M for the ID behind the
+// link in text.
+func matchPlatformURL[M any](ctx context.Context, manager platform.Manager, text string, match func(matcher M, url string) (id string, matched bool)) (platformName, id string, matched bool) {
 	if manager == nil {
 		return "", "", false
 	}
@@ -585,12 +573,8 @@ func matchArtistURL(ctx context.Context, manager platform.Manager, text string) 
 		return "", "", false
 	}
 	for _, name := range manager.List() {
-		plat := manager.Get(name)
-		if plat == nil {
-			continue
-		}
-		if matcher, ok := plat.(platform.ArtistURLMatcher); ok {
-			if id, ok := matcher.MatchArtistURL(urlStr); ok {
+		if matcher, ok := manager.Get(name).(M); ok {
+			if id, ok := match(matcher, urlStr); ok {
 				return name, id, true
 			}
 		}

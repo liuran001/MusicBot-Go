@@ -554,15 +554,18 @@ func buildEpisodeCallbackData(action, platformName, trackID, qualityValue string
 	return ""
 }
 
-func parseEpisodeCallbackArgs(args []string) (action, platformName, trackID, qualityValue string, requesterID int64, page int, ok bool) {
-	if len(args) >= 3 && strings.TrimSpace(args[1]) == "ept" {
+// parseEpisodeCallbackArgs reads the arguments of an episode button. kind is
+// "ep" for a message of the bot and "iep" for an inline message; tokenKind marks
+// arguments that did not fit into the button and are looked up instead.
+func parseEpisodeCallbackArgs(args []string, kind, tokenKind string) (action, platformName, trackID, qualityValue string, requesterID int64, page int, ok bool) {
+	if len(args) >= 3 && strings.TrimSpace(args[1]) == tokenKind {
 		payload, found := getInlineCallbackPayload(strings.TrimSpace(args[2]))
 		if !found {
 			return "", "", "", "", 0, 0, false
 		}
 		return payload.action, payload.platformName, payload.trackID, payload.qualityValue, payload.requesterID, payload.page, true
 	}
-	if len(args) < 7 || strings.TrimSpace(args[1]) != "ep" {
+	if len(args) < 7 || strings.TrimSpace(args[1]) != kind {
 		return "", "", "", "", 0, 0, false
 	}
 	action = strings.TrimSpace(args[2])
@@ -593,7 +596,7 @@ func (h *CallbackMusicHandler) handleEpisodeCallback(ctx context.Context, b *tel
 	if h == nil || h.Music == nil || b == nil || query == nil || query.Message == nil {
 		return
 	}
-	action, platformName, trackID, qualityValue, requesterID, page, ok := parseEpisodeCallbackArgs(args)
+	action, platformName, trackID, qualityValue, requesterID, page, ok := parseEpisodeCallbackArgs(args, "ep", "ept")
 	if !ok {
 		return
 	}
@@ -670,46 +673,11 @@ func (h *CallbackMusicHandler) handleEpisodeCallback(ctx context.Context, b *tel
 	}
 }
 
-func parseInlineEpisodeCallbackArgs(args []string) (action, platformName, trackID, qualityValue string, requesterID int64, page int, ok bool) {
-	if len(args) >= 3 && strings.TrimSpace(args[1]) == "iet" {
-		payload, found := getInlineCallbackPayload(strings.TrimSpace(args[2]))
-		if !found {
-			return "", "", "", "", 0, 0, false
-		}
-		return payload.action, payload.platformName, payload.trackID, payload.qualityValue, payload.requesterID, payload.page, true
-	}
-	if len(args) < 7 || strings.TrimSpace(args[1]) != "iep" {
-		return "", "", "", "", 0, 0, false
-	}
-	action = strings.TrimSpace(args[2])
-	platformName = strings.TrimSpace(args[3])
-	trackID = strings.TrimSpace(args[4])
-	if action == "" || platformName == "" || trackID == "" {
-		return "", "", "", "", 0, 0, false
-	}
-	if len(args) >= 8 {
-		qualityValue = strings.TrimSpace(args[5])
-		requesterID, _ = strconv.ParseInt(strings.TrimSpace(args[6]), 10, 64)
-		page, _ = strconv.Atoi(strings.TrimSpace(args[7]))
-	} else {
-		qualityValue = ""
-		requesterID, _ = strconv.ParseInt(strings.TrimSpace(args[5]), 10, 64)
-		page, _ = strconv.Atoi(strings.TrimSpace(args[6]))
-	}
-	if qualityValue == "" {
-		qualityValue = "hires"
-	}
-	if page <= 0 {
-		page = 1
-	}
-	return action, platformName, trackID, qualityValue, requesterID, page, true
-}
-
 func (h *CallbackMusicHandler) handleInlineEpisodeCallback(ctx context.Context, b *telego.Bot, query *telego.CallbackQuery, args []string) {
 	if h == nil || h.Music == nil || b == nil || query == nil || strings.TrimSpace(query.InlineMessageID) == "" {
 		return
 	}
-	action, platformName, trackID, qualityValue, requesterID, page, ok := parseInlineEpisodeCallbackArgs(args)
+	action, platformName, trackID, qualityValue, requesterID, page, ok := parseEpisodeCallbackArgs(args, "iep", "iet")
 	if !ok {
 		_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID, Text: tr(ctx, "cb_bad_params"), ShowAlert: true})
 		return

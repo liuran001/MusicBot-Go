@@ -92,7 +92,7 @@ func TestBuildEpisodeCallbackData_PreservesQualityViaToken(t *testing.T) {
 	if !strings.HasPrefix(data, "music ept ") {
 		t.Fatalf("long trackID should fall back to token form, got %q", data)
 	}
-	action, platformName, parsedTrackID, qualityValue, requesterID, page, ok := parseEpisodeCallbackArgs(strings.Fields(data))
+	action, platformName, parsedTrackID, qualityValue, requesterID, page, ok := parseEpisodeCallbackArgs(strings.Fields(data), "ep", "ept")
 	if !ok {
 		t.Fatalf("parseEpisodeCallbackArgs failed for %q", data)
 	}
@@ -113,7 +113,7 @@ func TestBuildEpisodeCallbackData_ShortRoundTrip(t *testing.T) {
 	if !strings.HasPrefix(data, "music ep ") || strings.HasPrefix(data, "music ept ") {
 		t.Fatalf("short trackID should use plain format, got %q", data)
 	}
-	action, platformName, trackID, qualityValue, requesterID, page, ok := parseEpisodeCallbackArgs(strings.Fields(data))
+	action, platformName, trackID, qualityValue, requesterID, page, ok := parseEpisodeCallbackArgs(strings.Fields(data), "ep", "ept")
 	if !ok {
 		t.Fatalf("parseEpisodeCallbackArgs failed for %q", data)
 	}
@@ -126,7 +126,7 @@ func TestBuildEpisodeCallbackData_ShortRoundTrip(t *testing.T) {
 // 与 inline 路径 parseInlineEpisodeCallbackArgs 行为一致。
 func TestParseEpisodeCallbackArgs_LegacyFallbackDefaultsQuality(t *testing.T) {
 	args := strings.Fields("music ep p bilibili BV1xx 6789 2")
-	action, platformName, trackID, qualityValue, requesterID, page, ok := parseEpisodeCallbackArgs(args)
+	action, platformName, trackID, qualityValue, requesterID, page, ok := parseEpisodeCallbackArgs(args, "ep", "ept")
 	if !ok {
 		t.Fatalf("parseEpisodeCallbackArgs failed for legacy fallback")
 	}

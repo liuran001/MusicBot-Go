@@ -286,9 +286,9 @@ func (r *Repository) SetDefaults(defaultPlatform, defaultQuality, defaultLyricFo
 }
 
 func migrateToMultiPlatform(db *gorm.DB) error {
-	var columnExists bool
-	if err := db.Raw("SELECT COUNT(*) > 0 FROM pragma_table_info('song_infos') WHERE name='platform'").Scan(&columnExists).Error; err != nil {
-		return fmt.Errorf("check platform column: %w", err)
+	columnExists, err := hasColumn(db, "song_infos", "platform")
+	if err != nil {
+		return err
 	}
 
 	if columnExists {
@@ -315,9 +315,9 @@ func migrateToMultiPlatform(db *gorm.DB) error {
 }
 
 func migrateToQualityBasedCache(db *gorm.DB) error {
-	var columnExists bool
-	if err := db.Raw("SELECT COUNT(*) > 0 FROM pragma_table_info('song_infos') WHERE name='quality'").Scan(&columnExists).Error; err != nil {
-		return fmt.Errorf("check quality column: %w", err)
+	columnExists, err := hasColumn(db, "song_infos", "quality")
+	if err != nil {
+		return err
 	}
 
 	if columnExists {
@@ -339,92 +339,53 @@ func migrateToQualityBasedCache(db *gorm.DB) error {
 	return nil
 }
 
-func migrateSettingsAutoLinkDetect(db *gorm.DB) error {
-	var userColumnExists bool
-	if err := db.Raw("SELECT COUNT(*) > 0 FROM pragma_table_info('user_settings') WHERE name='auto_link_detect'").Scan(&userColumnExists).Error; err != nil {
-		return fmt.Errorf("check user_settings.auto_link_detect column: %w", err)
+func hasColumn(db *gorm.DB, table, column string) (exists bool, err error) {
+	if err := db.Raw("SELECT COUNT(*) > 0 FROM pragma_table_info(?) WHERE name = ?", table, column).Scan(&exists).Error; err != nil {
+		return false, fmt.Errorf("check %s.%s column: %w", table, column, err)
 	}
-	if !userColumnExists {
-		if err := db.Exec("ALTER TABLE user_settings ADD COLUMN auto_link_detect NUMERIC NOT NULL DEFAULT 1").Error; err != nil {
-			return fmt.Errorf("add user_settings.auto_link_detect column: %w", err)
-		}
-	}
-
-	var groupColumnExists bool
-	if err := db.Raw("SELECT COUNT(*) > 0 FROM pragma_table_info('group_settings') WHERE name='auto_link_detect'").Scan(&groupColumnExists).Error; err != nil {
-		return fmt.Errorf("check group_settings.auto_link_detect column: %w", err)
-	}
-	if !groupColumnExists {
-		if err := db.Exec("ALTER TABLE group_settings ADD COLUMN auto_link_detect NUMERIC NOT NULL DEFAULT 1").Error; err != nil {
-			return fmt.Errorf("add group_settings.auto_link_detect column: %w", err)
-		}
-	}
-
-	return nil
+	return exists, nil
 }
 
-// migrateSettingsDefaultLyricFormat adds the default_lyric_format column to the
-// user/group settings tables for installs created before the per-scope default
-// lyric format setting existed.
-func migrateSettingsDefaultLyricFormat(db *gorm.DB) error {
-	var userColumnExists bool
-	if err := db.Raw("SELECT COUNT(*) > 0 FROM pragma_table_info('user_settings') WHERE name='default_lyric_format'").Scan(&userColumnExists).Error; err != nil {
-		return fmt.Errorf("check user_settings.default_lyric_format column: %w", err)
-	}
-	if !userColumnExists {
-		if err := db.Exec("ALTER TABLE user_settings ADD COLUMN default_lyric_format TEXT NOT NULL DEFAULT 'lrc'").Error; err != nil {
-			return fmt.Errorf("add user_settings.default_lyric_format column: %w", err)
-		}
-	}
-
-	var groupColumnExists bool
-	if err := db.Raw("SELECT COUNT(*) > 0 FROM pragma_table_info('group_settings') WHERE name='default_lyric_format'").Scan(&groupColumnExists).Error; err != nil {
-		return fmt.Errorf("check group_settings.default_lyric_format column: %w", err)
-	}
-	if !groupColumnExists {
-		if err := db.Exec("ALTER TABLE group_settings ADD COLUMN default_lyric_format TEXT NOT NULL DEFAULT 'lrc'").Error; err != nil {
-			return fmt.Errorf("add group_settings.default_lyric_format column: %w", err)
-		}
-	}
-
-	return nil
-}
-
-// migrateSettingsDefaultLyricFlags adds the nullable default_lyric_include_*
-// columns to the user/group settings tables. They are intentionally NULLABLE:
-// a NULL means "unset" (fall back to the per-format default), so existing rows
-// keep the historical behavior instead of being forced to a concrete on/off.
-func migrateSettingsDefaultLyricFlags(db *gorm.DB) error {
-	type column struct{ table, name string }
-	columns := []column{
-		{"user_settings", "default_lyric_include_translation"},
-		{"user_settings", "default_lyric_include_roma"},
-		{"group_settings", "default_lyric_include_translation"},
-		{"group_settings", "default_lyric_include_roma"},
-	}
-	for _, col := range columns {
-		var exists bool
-		if err := db.Raw(
-			fmt.Sprintf("SELECT COUNT(*) > 0 FROM pragma_table_info('%s') WHERE name='%s'", col.table, col.name),
-		).Scan(&exists).Error; err != nil {
-			return fmt.Errorf("check %s.%s column: %w", col.table, col.name, err)
+// addSettingsColumn adds a column to the user and group settings of installs
+// created before the setting existed.
+func addSettingsColumn(db *gorm.DB, column, definition string) error {
+	for _, table := range []string{"user_settings", "group_settings"} {
+		exists, err := hasColumn(db, table, column)
+		if err != nil {
+			return err
 		}
 		if exists {
 			continue
 		}
-		if err := db.Exec(
-			fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s NUMERIC", col.table, col.name),
-		).Error; err != nil {
-			return fmt.Errorf("add %s.%s column: %w", col.table, col.name, err)
+		if err := db.Exec(fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, column, definition)).Error; err != nil {
+			return fmt.Errorf("add %s.%s column: %w", table, column, err)
 		}
 	}
 	return nil
 }
 
+func migrateSettingsAutoLinkDetect(db *gorm.DB) error {
+	return addSettingsColumn(db, "auto_link_detect", "NUMERIC NOT NULL DEFAULT 1")
+}
+
+func migrateSettingsDefaultLyricFormat(db *gorm.DB) error {
+	return addSettingsColumn(db, "default_lyric_format", "TEXT NOT NULL DEFAULT 'lrc'")
+}
+
+// migrateSettingsDefaultLyricFlags adds nullable columns: a NULL means "unset"
+// (fall back to the per-format default), so existing rows keep the historical
+// behavior instead of being forced to a concrete on/off.
+func migrateSettingsDefaultLyricFlags(db *gorm.DB) error {
+	if err := addSettingsColumn(db, "default_lyric_include_translation", "NUMERIC"); err != nil {
+		return err
+	}
+	return addSettingsColumn(db, "default_lyric_include_roma", "NUMERIC")
+}
+
 func migratePluginSettingsFromLegacyBilibiliParse(db *gorm.DB) error {
-	var userColumnExists bool
-	if err := db.Raw("SELECT COUNT(*) > 0 FROM pragma_table_info('user_settings') WHERE name='bilibili_parse_mode'").Scan(&userColumnExists).Error; err != nil {
-		return fmt.Errorf("check legacy user bilibili_parse_mode column: %w", err)
+	userColumnExists, err := hasColumn(db, "user_settings", "bilibili_parse_mode")
+	if err != nil {
+		return err
 	}
 	if userColumnExists {
 		if err := db.Exec(`
@@ -439,9 +400,9 @@ func migratePluginSettingsFromLegacyBilibiliParse(db *gorm.DB) error {
 		}
 	}
 
-	var groupColumnExists bool
-	if err := db.Raw("SELECT COUNT(*) > 0 FROM pragma_table_info('group_settings') WHERE name='bilibili_parse_mode'").Scan(&groupColumnExists).Error; err != nil {
-		return fmt.Errorf("check legacy group bilibili_parse_mode column: %w", err)
+	groupColumnExists, err := hasColumn(db, "group_settings", "bilibili_parse_mode")
+	if err != nil {
+		return err
 	}
 	if groupColumnExists {
 		if err := db.Exec(`

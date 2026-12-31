@@ -420,15 +420,16 @@ func extractChatID(chatID any) int64 {
 	}
 }
 
-func SendMessageWithRetry(ctx context.Context, rl *RateLimiter, b *telego.Bot, params *telego.SendMessageParams) (*telego.Message, error) {
-	maybeApplyAprilFoolsTextPrankToSendMessage(b.Username(), params)
-
-	var result *telego.Message
-	var lastErr error
-
-	chatID := extractChatID(params.ChatID)
+// sendWithRetry runs one request of the Bot API that answers with a message. An
+// edit that changes nothing is reported to the caller but not logged.
+func sendWithRetry[P any](ctx context.Context, rl *RateLimiter, name string, chat telego.ChatID, messageID int, params P, send func(context.Context, P) (*telego.Message, error)) (*telego.Message, error) {
+	var (
+		result  *telego.Message
+		lastErr error
+	)
+	chatID := extractChatID(chat)
 	err := WithRetry(ctx, rl, chatID, func() error {
-		msg, err := b.SendMessage(ctx, params)
+		msg, err := send(ctx, params)
 		if err != nil {
 			lastErr = err
 			return err
@@ -436,48 +437,30 @@ func SendMessageWithRetry(ctx context.Context, rl *RateLimiter, b *telego.Bot, p
 		result = msg
 		return nil
 	})
-
-	if err != nil {
-		retErr := lastErr
-		if retErr == nil {
-			retErr = err
-		}
-		if rl != nil {
-			rl.logError("SendMessage failed", "chat_id", chatID, "error", retErr)
-		}
-		return result, retErr
+	if err == nil {
+		return result, nil
 	}
-	return result, nil
+	if lastErr != nil {
+		err = lastErr
+	}
+	if rl != nil && !isMessageNotModified(err) {
+		args := []any{"chat_id", chatID, "error", err}
+		if messageID != 0 {
+			args = append(args, "message_id", messageID)
+		}
+		rl.logError(name+" failed", args...)
+	}
+	return result, err
+}
+
+func SendMessageWithRetry(ctx context.Context, rl *RateLimiter, b *telego.Bot, params *telego.SendMessageParams) (*telego.Message, error) {
+	maybeApplyAprilFoolsTextPrankToSendMessage(b.Username(), params)
+	return sendWithRetry(ctx, rl, "SendMessage", params.ChatID, 0, params, b.SendMessage)
 }
 
 func EditMessageTextWithRetry(ctx context.Context, rl *RateLimiter, b *telego.Bot, params *telego.EditMessageTextParams) (*telego.Message, error) {
 	maybeApplyAprilFoolsTextPrankWithMarkup(b.Username(), &params.Text, &params.ParseMode, &params.ReplyMarkup)
-
-	var result *telego.Message
-	var lastErr error
-
-	chatID := extractChatID(params.ChatID)
-	err := WithRetry(ctx, rl, chatID, func() error {
-		msg, err := b.EditMessageText(ctx, params)
-		if err != nil {
-			lastErr = err
-			return err
-		}
-		result = msg
-		return nil
-	})
-
-	if err != nil {
-		retErr := lastErr
-		if retErr == nil {
-			retErr = err
-		}
-		if rl != nil && !isMessageNotModified(retErr) {
-			rl.logError("EditMessageText failed", "chat_id", chatID, "message_id", params.MessageID, "error", retErr)
-		}
-		return result, retErr
-	}
-	return result, nil
+	return sendWithRetry(ctx, rl, "EditMessageText", params.ChatID, params.MessageID, params, b.EditMessageText)
 }
 
 // EditMessageTextBestEffort edits message text with rate-limit wait but drops 429 retries.
@@ -506,31 +489,7 @@ func EditMessageTextBestEffort(ctx context.Context, rl *RateLimiter, b *telego.B
 }
 
 func EditMessageReplyMarkupWithRetry(ctx context.Context, rl *RateLimiter, b *telego.Bot, params *telego.EditMessageReplyMarkupParams) (*telego.Message, error) {
-	var result *telego.Message
-	var lastErr error
-
-	chatID := extractChatID(params.ChatID)
-	err := WithRetry(ctx, rl, chatID, func() error {
-		msg, err := b.EditMessageReplyMarkup(ctx, params)
-		if err != nil {
-			lastErr = err
-			return err
-		}
-		result = msg
-		return nil
-	})
-
-	if err != nil {
-		retErr := lastErr
-		if retErr == nil {
-			retErr = err
-		}
-		if rl != nil && !isMessageNotModified(retErr) {
-			rl.logError("EditMessageReplyMarkup failed", "chat_id", chatID, "message_id", params.MessageID, "error", retErr)
-		}
-		return result, retErr
-	}
-	return result, nil
+	return sendWithRetry(ctx, rl, "EditMessageReplyMarkup", params.ChatID, params.MessageID, params, b.EditMessageReplyMarkup)
 }
 
 func EditMessageCaptionWithBestEffort(ctx context.Context, rl *RateLimiter, b *telego.Bot, params *telego.EditMessageCaptionParams) (*telego.Message, error) {
@@ -569,113 +528,17 @@ func DeleteMessageWithRetry(ctx context.Context, rl *RateLimiter, b *telego.Bot,
 }
 
 func SendAudioWithRetry(ctx context.Context, rl *RateLimiter, b *telego.Bot, params *telego.SendAudioParams) (*telego.Message, error) {
-	var result *telego.Message
-	var lastErr error
-
-	chatID := extractChatID(params.ChatID)
-	err := WithRetry(ctx, rl, chatID, func() error {
-		msg, err := b.SendAudio(ctx, params)
-		if err != nil {
-			lastErr = err
-			return err
-		}
-		result = msg
-		return nil
-	})
-
-	if err != nil {
-		retErr := lastErr
-		if retErr == nil {
-			retErr = err
-		}
-		if rl != nil {
-			rl.logError("SendAudio failed", "chat_id", chatID, "error", retErr)
-		}
-		return result, retErr
-	}
-	return result, nil
+	return sendWithRetry(ctx, rl, "SendAudio", params.ChatID, 0, params, b.SendAudio)
 }
 
 func SendDocumentWithRetry(ctx context.Context, rl *RateLimiter, b *telego.Bot, params *telego.SendDocumentParams) (*telego.Message, error) {
-	var result *telego.Message
-	var lastErr error
-
-	chatID := extractChatID(params.ChatID)
-	err := WithRetry(ctx, rl, chatID, func() error {
-		msg, err := b.SendDocument(ctx, params)
-		if err != nil {
-			lastErr = err
-			return err
-		}
-		result = msg
-		return nil
-	})
-
-	if err != nil {
-		retErr := lastErr
-		if retErr == nil {
-			retErr = err
-		}
-		if rl != nil {
-			rl.logError("SendDocument failed", "chat_id", chatID, "error", retErr)
-		}
-		return result, retErr
-	}
-	return result, nil
+	return sendWithRetry(ctx, rl, "SendDocument", params.ChatID, 0, params, b.SendDocument)
 }
 
 func SendPhotoWithRetry(ctx context.Context, rl *RateLimiter, b *telego.Bot, params *telego.SendPhotoParams) (*telego.Message, error) {
-	var result *telego.Message
-	var lastErr error
-
-	chatID := extractChatID(params.ChatID)
-	err := WithRetry(ctx, rl, chatID, func() error {
-		msg, err := b.SendPhoto(ctx, params)
-		if err != nil {
-			lastErr = err
-			return err
-		}
-		result = msg
-		return nil
-	})
-
-	if err != nil {
-		retErr := lastErr
-		if retErr == nil {
-			retErr = err
-		}
-		if rl != nil {
-			rl.logError("SendPhoto failed", "chat_id", chatID, "error", retErr)
-		}
-		return result, retErr
-	}
-	return result, nil
+	return sendWithRetry(ctx, rl, "SendPhoto", params.ChatID, 0, params, b.SendPhoto)
 }
 
 func EditMessageMediaWithRetry(ctx context.Context, rl *RateLimiter, b *telego.Bot, params *telego.EditMessageMediaParams) (*telego.Message, error) {
-	var result *telego.Message
-	var lastErr error
-
-	chatID := extractChatID(params.ChatID)
-	err := WithRetry(ctx, rl, chatID, func() error {
-		msg, err := b.EditMessageMedia(ctx, params)
-		if err != nil {
-			lastErr = err
-			return err
-		}
-		result = msg
-		return nil
-	})
-
-	if err != nil {
-		retErr := lastErr
-		if retErr == nil {
-			retErr = err
-		}
-		if rl != nil && !isMessageNotModified(retErr) {
-			rl.logError("EditMessageMedia failed", "chat_id", chatID, "message_id", params.MessageID, "error", retErr)
-		}
-		return result, retErr
-	}
-	return result, nil
+	return sendWithRetry(ctx, rl, "EditMessageMedia", params.ChatID, params.MessageID, params, b.EditMessageMedia)
 }

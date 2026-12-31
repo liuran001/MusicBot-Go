@@ -136,29 +136,7 @@ func (c *Client) GetSongDetail(ctx context.Context, musicID int) (*SongsDetailDa
 }
 
 func (c *Client) fetchSongDetail(ctx context.Context, musicID int) (*SongsDetailData, error) {
-	if c.logger != nil {
-		c.logger.Debug("fetching song detail", "music_id", musicID)
-	}
-
-	var result SongsDetailData
-	err := c.execute(ctx, func() error {
-		data, err := GetSongDetail(ctx, c.requestData(), []int{musicID})
-		if err != nil {
-			if c.logger != nil {
-				c.logger.Error("api.GetSongDetail failed", "music_id", musicID, "error", err)
-			}
-			return err
-		}
-		result = data
-		if c.logger != nil {
-			c.logger.Debug("song detail fetched successfully", "music_id", musicID, "songs_count", len(result.Songs))
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return c.GetSongDetailBatch(ctx, []int{musicID})
 }
 
 // GetSongDetailBatch retrieves song detail data for multiple song IDs.
@@ -166,96 +144,22 @@ func (c *Client) GetSongDetailBatch(ctx context.Context, musicIDs []int) (*Songs
 	if len(musicIDs) == 0 {
 		return nil, nil
 	}
-	if c.logger != nil {
-		c.logger.Debug("fetching song detail batch", "count", len(musicIDs))
-	}
-	var result SongsDetailData
-	err := c.execute(ctx, func() error {
-		data, err := GetSongDetail(ctx, c.requestData(), musicIDs)
-		if err != nil {
-			if c.logger != nil {
-				c.logger.Error("api.GetSongDetail batch failed", "count", len(musicIDs), "error", err)
-			}
-			return err
-		}
-		result = data
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return call(ctx, c, "GetSongDetail", musicIDs, GetSongDetail)
 }
 
 // GetPlaylistDetail retrieves playlist detail data.
 func (c *Client) GetPlaylistDetail(ctx context.Context, playlistID int) (*PlaylistDetailData, error) {
-	if c.logger != nil {
-		c.logger.Debug("fetching playlist detail", "playlist_id", playlistID)
-	}
-	var result PlaylistDetailData
-	err := c.execute(ctx, func() error {
-		data, err := GetPlaylistDetail(ctx, c.requestData(), playlistID)
-		if err != nil {
-			if c.logger != nil {
-				c.logger.Error("api.GetPlaylistDetail failed", "playlist_id", playlistID, "error", err)
-			}
-			return err
-		}
-		result = data
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return call(ctx, c, "GetPlaylistDetail", playlistID, GetPlaylistDetail)
 }
 
 // GetAlbumDetail retrieves album detail data.
 func (c *Client) GetAlbumDetail(ctx context.Context, albumID int) (*AlbumDetailData, error) {
-	if c.logger != nil {
-		c.logger.Debug("fetching album detail", "album_id", albumID)
-	}
-
-	var result AlbumDetailData
-	err := c.execute(ctx, func() error {
-		data, err := GetAlbumDetail(ctx, c.requestData(), albumID)
-		if err != nil {
-			if c.logger != nil {
-				c.logger.Error("api.GetAlbumDetail failed", "album_id", albumID, "error", err)
-			}
-			return err
-		}
-		result = data
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return call(ctx, c, "GetAlbumDetail", albumID, GetAlbumDetail)
 }
 
 // GetArtistDetail retrieves artist profile data.
 func (c *Client) GetArtistDetail(ctx context.Context, artistID int) (*ArtistDetailData, error) {
-	if c.logger != nil {
-		c.logger.Debug("fetching artist detail", "artist_id", artistID)
-	}
-
-	var result ArtistDetailData
-	err := c.execute(ctx, func() error {
-		data, err := GetArtistDetail(ctx, c.requestData(), artistID)
-		if err != nil {
-			if c.logger != nil {
-				c.logger.Error("api.GetArtistDetail failed", "artist_id", artistID, "error", err)
-			}
-			return err
-		}
-		result = data
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return call(ctx, c, "GetArtistDetail", artistID, GetArtistDetail)
 }
 
 // GetSongURL retrieves song URL data.
@@ -269,66 +173,37 @@ func (c *Client) GetSongURL(ctx context.Context, musicID int, quality string) (*
 }
 
 func (c *Client) fetchSongURL(ctx context.Context, musicID int, quality string) (*SongsURLData, error) {
-	var result SongsURLData
-	err := c.execute(ctx, func() error {
-		data, err := GetSongURL(ctx, c.requestData(), SongURLConfig{IDs: []int{musicID}, Level: quality})
-		if err != nil {
-			return err
-		}
-		result = data
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return call(ctx, c, "GetSongURL", SongURLConfig{IDs: []int{musicID}, Level: quality}, GetSongURL)
 }
 
 // Search searches songs by keyword.
 func (c *Client) Search(ctx context.Context, keyword string, limit int) (*SearchSongData, error) {
-	var result SearchSongData
-	err := c.execute(ctx, func() error {
-		data, err := SearchSong(ctx, c.requestData(), SearchSongConfig{Keyword: keyword, Limit: limit})
-		if err != nil {
-			return err
-		}
-		result = data
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return call(ctx, c, "SearchSong", SearchSongConfig{Keyword: keyword, Limit: limit}, SearchSong)
 }
 
 // GetLyric retrieves lyric data.
 func (c *Client) GetLyric(ctx context.Context, musicID int) (*SongLyricData, error) {
-	var result SongLyricData
-	err := c.execute(ctx, func() error {
-		data, err := GetSongLyric(ctx, c.requestData(), musicID)
-		if err != nil {
-			return err
-		}
-		result = data
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &result, nil
+	return call(ctx, c, "GetSongLyric", musicID, GetSongLyric)
 }
 
 func (c *Client) GetProgramDetail(ctx context.Context, programID int) (*ProgramDetailData, error) {
-	var result ProgramDetailData
-	err := c.execute(ctx, func() error {
-		data, err := GetProgramDetail(ctx, c.requestData(), programID)
-		if err != nil {
-			return err
+	return call(ctx, c, "GetProgramDetail", programID, GetProgramDetail)
+}
+
+// call runs one API request behind the breaker and the retries.
+func call[A, R any](ctx context.Context, c *Client, name string, arg A, request func(context.Context, RequestData, A) (R, error)) (*R, error) {
+	var result R
+	err := c.execute(ctx, func() (err error) {
+		result, err = request(ctx, c.requestData(), arg)
+		if c.logger != nil {
+			c.logger.Debug("netease: api request", "api", name, "arg", arg, "error", err)
 		}
-		result = data
-		return nil
+		return err
 	})
 	if err != nil {
+		if c.logger != nil {
+			c.logger.Error("netease: api request failed", "api", name, "arg", arg, "error", err)
+		}
 		return nil, err
 	}
 	return &result, nil

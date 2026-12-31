@@ -148,63 +148,8 @@ func (r *Router) Register(bh *th.BotHandler, botName string) {
 		})
 	}
 
-	bh.Handle(r.wrapMessage(r.Playlist), func(ctx context.Context, update telego.Update) bool {
-		if update.Message == nil || update.Message.Text == "" {
-			return false
-		}
-		if isCommandMessage(update.Message) {
-			return false
-		}
-		if update.Message.Voice != nil {
-			return false
-		}
-		if r.PlatformManager == nil {
-			return false
-		}
-		text := update.Message.Text
-		baseText, _, _ := parseTrailingOptions(text, r.PlatformManager)
-		if strings.TrimSpace(baseText) == "" {
-			return false
-		}
-		resolvedText := resolveShortLinkText(ctx, r.PlatformManager, baseText)
-		platformName, _, matched := matchPlaylistURL(ctx, r.PlatformManager, resolvedText)
-		if !matched {
-			return false
-		}
-		if update.Message.Chat.Type != "private" {
-			return isAllowedGroupURLPlatform(platformName, resolvedText, r.PlatformManager)
-		}
-		return true
-	})
-
-	bh.Handle(r.wrapMessage(r.Artist), func(ctx context.Context, update telego.Update) bool {
-		if update.Message == nil || update.Message.Text == "" {
-			return false
-		}
-		if isCommandMessage(update.Message) {
-			return false
-		}
-		if update.Message.Voice != nil {
-			return false
-		}
-		if r.PlatformManager == nil {
-			return false
-		}
-		text := update.Message.Text
-		baseText, _, _ := parseTrailingOptions(text, r.PlatformManager)
-		if strings.TrimSpace(baseText) == "" {
-			return false
-		}
-		resolvedText := resolveShortLinkText(ctx, r.PlatformManager, baseText)
-		platformName, _, matched := matchArtistURL(ctx, r.PlatformManager, resolvedText)
-		if !matched {
-			return false
-		}
-		if update.Message.Chat.Type != "private" {
-			return isAllowedGroupURLPlatform(platformName, resolvedText, r.PlatformManager)
-		}
-		return true
-	})
+	bh.Handle(r.wrapMessage(r.Playlist), r.matchURLMessage(matchPlaylistURL))
+	bh.Handle(r.wrapMessage(r.Artist), r.matchURLMessage(matchArtistURL))
 
 	bh.Handle(r.wrapMessage(r.Music), func(ctx context.Context, update telego.Update) bool {
 		if update.Message == nil || update.Message.Text == "" {
@@ -615,4 +560,24 @@ func normalizeGroupURLHost(rawURL string) string {
 	host = strings.TrimPrefix(host, "www.")
 	host = strings.TrimPrefix(host, "m.")
 	return host
+}
+
+// matchURLMessage accepts plain messages with a link that match recognizes.
+func (r *Router) matchURLMessage(match func(context.Context, platform.Manager, string) (platformName, id string, matched bool)) th.Predicate {
+	return func(ctx context.Context, update telego.Update) bool {
+		message := update.Message
+		if message == nil || message.Text == "" || message.Voice != nil || isCommandMessage(message) || r.PlatformManager == nil {
+			return false
+		}
+		baseText, _, _ := parseTrailingOptions(message.Text, r.PlatformManager)
+		if strings.TrimSpace(baseText) == "" {
+			return false
+		}
+		resolvedText := resolveShortLinkText(ctx, r.PlatformManager, baseText)
+		platformName, _, matched := match(ctx, r.PlatformManager, resolvedText)
+		if !matched {
+			return false
+		}
+		return message.Chat.Type == "private" || isAllowedGroupURLPlatform(platformName, resolvedText, r.PlatformManager)
+	}
 }
