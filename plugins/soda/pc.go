@@ -1,10 +1,12 @@
 package soda
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -26,11 +28,12 @@ func (c *Client) getLunaJSON(ctx context.Context, path string, query url.Values)
 		}
 	}
 	rawURL := "https://api.qishui.com" + path + "?" + params.Encode()
-	headers := map[string]string{
+	// Phone identity: the desktop login must not appear here.
+	body, err := c.accountRequest(ctx, http.MethodGet, rawURL, map[string]string{
 		"User-Agent":   sodaSearchUserAgent,
+		"Accept":       "application/json, text/plain, */*",
 		"Content-Type": "application/json; charset=UTF-8",
-	}
-	body, err := c.getPublicJSONWithHeaders(ctx, rawURL, headers)
+	}, "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -41,44 +44,47 @@ func (c *Client) getLunaJSON(ctx context.Context, path string, query url.Values)
 }
 
 func (c *Client) getPCPlaylistJSON(ctx context.Context, query url.Values) ([]byte, error) {
-	params := c.pcAppParams()
-	for _, key := range []string{"playlist_id", "cursor", "count"} {
-		params.Set(key, query.Get(key))
+	cookie := c.desktopCookie()
+	body, err := c.requestPCPlaylist(ctx, query, cookie)
+	if err == nil {
+		err = checkSodaAPIResponse(body)
 	}
-	localUser := "0"
-	if c.Cookie() != "" {
-		localUser = "1"
+	// Cookies of other clients are forbidden here (1000006), and an expired login
+	// is no reason to refuse a public playlist.
+	var apiErr *sodaAPIError
+	if cookie != "" && (sodaLoginRejected(err) || errors.As(err, &apiErr) && apiErr.Code == 1000006 && apiErr.field == "status_code") {
+		if body, err = c.requestPCPlaylist(ctx, query, ""); err == nil {
+			err = checkSodaAPIResponse(body)
+		}
 	}
-	body, err := c.getPublicJSONWithHeaders(ctx, "https://api.qishui.com/luna/pc/playlist/detail?"+params.Encode(), map[string]string{
-		"User-Agent":               sodaPCUserAgent,
-		"x-luna-background-type":   "foreground",
-		"x-luna-is-background-req": "0",
-		"x-luna-is-local-user":     localUser,
-	})
 	if err != nil {
-		return nil, err
-	}
-	if err := checkSodaAPIResponse(body); err != nil {
 		return nil, err
 	}
 	return body, nil
 }
 
-// Public search and playlist requests can reject otherwise usable account cookies.
-func (c *Client) getPublicJSONWithHeaders(ctx context.Context, rawURL string, headers map[string]string) ([]byte, error) {
-	body, err := c.getJSONWithHeaders(ctx, rawURL, headers)
-	// Some web/account cookies are rejected by this public search endpoint.
-	// Retry that specific response anonymously without changing the account.
-	if err == nil && strings.TrimSpace(c.cookie) != "" {
-		var status struct {
-			Code int `json:"status_code"`
-		}
-		if json.Unmarshal(body, &status) == nil && status.Code == 1000006 {
-			anonymous := &Client{httpClient: c.httpClient}
-			body, err = anonymous.getJSONWithHeaders(ctx, rawURL, headers)
-		}
+func (c *Client) requestPCPlaylist(ctx context.Context, query url.Values, cookie string) ([]byte, error) {
+	common := sodaPCParams(c.pcDevice())
+	params := sodaPCParams(c.pcDevice())
+	for _, key := range []string{"playlist_id", "cursor", "count"} {
+		params.Set(key, query.Get(key))
 	}
-	return body, err
+	body, err := c.accountRequest(ctx, http.MethodGet, sodaAPIHost+"/luna/pc/playlist/detail?"+params.Encode(), sodaPCHeaders(cookie, nil), cookie, nil)
+	if err != nil || cookie == "" || len(bytes.TrimSpace(body)) > 0 {
+		return body, err
+	}
+	// Logged in, this endpoint may answer with an empty body; the phone path then
+	// works with the desktop identity.
+	count, _ := strconv.Atoi(query.Get("count"))
+	payload, err := json.Marshal(struct {
+		PlaylistID string `json:"playlist_id"`
+		Cursor     string `json:"cursor"`
+		Count      int    `json:"count"`
+	}{query.Get("playlist_id"), query.Get("cursor"), count})
+	if err != nil {
+		return nil, err
+	}
+	return c.accountRequest(ctx, http.MethodPost, sodaAPIHost+"/luna/playlist/detail?"+common.Encode(), sodaPCHeaders(cookie, payload), cookie, payload)
 }
 
 // fetchTrackWeb reads the public H5 page data. It needs no login, so the account
@@ -89,8 +95,11 @@ func (c *Client) fetchTrackWeb(ctx context.Context, trackID string) (*sodaTrackV
 		return nil, platform.NewNotFoundError("soda", "track", trackID)
 	}
 	params := url.Values{"device_platform": {"web"}, "track_id": {trackID}}
-	anonymous := &Client{httpClient: c.httpClient}
-	body, err := anonymous.getJSON(ctx, "https://api.qishui.com/luna/h5/seo_track?"+params.Encode())
+	body, err := c.accountRequest(ctx, http.MethodGet, sodaAPIHost+"/luna/h5/seo_track?"+params.Encode(), map[string]string{
+		"User-Agent": sodaUserAgent,
+		"Accept":     "application/json, text/plain, */*",
+		"Referer":    sodaAPIHost + "/",
+	}, "", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -134,10 +143,10 @@ func checkSodaAPIResponse(body []byte) error {
 		return fmt.Errorf("soda: invalid API response: %w", err)
 	}
 	if status.Code != 0 {
-		return fmt.Errorf("soda: API status_code=%d", status.Code)
+		return &sodaAPIError{Code: status.Code, field: "status_code"}
 	}
 	if status.Info.Code != 0 {
-		return fmt.Errorf("soda: API status_info.code=%d", status.Info.Code)
+		return &sodaAPIError{Code: status.Info.Code, field: "status_info.code"}
 	}
 	return nil
 }
@@ -195,34 +204,6 @@ func sodaSearchParams() url.Values {
 	for key, value := range values {
 		params.Set(key, value)
 	}
-	return params
-}
-
-func (c *Client) pcAppParams() url.Values {
-	deviceID, iid := c.pcDevice()
-
-	params := url.Values{}
-	params.Set("aid", "386088")
-	params.Set("app_name", "luna_pc")
-	params.Set("region", "cn")
-	params.Set("geo_region", "cn")
-	params.Set("os_region", "cn")
-	params.Set("sim_region", "")
-	params.Set("device_id", deviceID)
-	params.Set("cdid", "")
-	params.Set("iid", iid)
-	params.Set("version_name", sodaPCVersionName)
-	params.Set("version_code", sodaPCVersionCode)
-	params.Set("channel", "official")
-	params.Set("build_mode", "master")
-	params.Set("network_carrier", "")
-	params.Set("ac", "wifi")
-	params.Set("tz_name", "Asia/Shanghai")
-	params.Set("resolution", "")
-	params.Set("device_platform", "windows")
-	params.Set("device_type", "Windows")
-	params.Set("os_version", "Windows 11")
-	params.Set("fp", deviceID)
 	return params
 }
 

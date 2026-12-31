@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,30 +36,6 @@ const (
 	sodaModelFull    = 1
 	sodaModelPreview = 2
 )
-
-// sodaAnonymousSeed gives every request of this process the same device while
-// no account is configured.
-var sodaAnonymousSeed = func() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	return string(b[:])
-}()
-
-// pcDevice returns the device_id and iid of desktop requests. They are derived
-// from the session: one login that shows up with a new device on every request
-// looks like it is shared by many devices.
-func (c *Client) pcDevice() (deviceID, iid string) {
-	seed := sodaAnonymousSeed
-	if fields := c.CookieMap(); fields["sessionid"] != "" {
-		seed = fields["sessionid"]
-	} else if fields["sessionid_ss"] != "" {
-		seed = fields["sessionid_ss"]
-	}
-	sum := sha256.Sum256([]byte("soda-device|" + seed))
-	deviceID = fmt.Sprintf("7%018d", binary.BigEndian.Uint64(sum[:8])%1_000_000_000_000_000_000)
-	iid = fmt.Sprintf("1%015d", binary.BigEndian.Uint64(sum[8:16])%1_000_000_000_000_000)
-	return deviceID, iid
-}
 
 type sodaCarImage struct {
 	URLs           []string `json:"urls"`
@@ -167,7 +141,7 @@ func (c *Client) searchCarPlaylists(ctx context.Context, keyword string, limit i
 func sodaCarSearch[T any](ctx context.Context, c *Client, kind, keyword string, limit int, convert func(*sodaCarEntity) (string, T)) ([]T, error) {
 	items := make([]T, 0, limit)
 	seen := make(map[string]struct{}, limit)
-	searchID := newSodaSearchID()
+	searchID := newSodaUUID()
 	cursor := "0"
 	for page := 0; page < sodaCarSearchMaxPages && len(items) < limit; page++ {
 		entities, next, err := c.carSearchPage(ctx, kind, keyword, cursor, searchID)
@@ -287,7 +261,7 @@ func (c *Client) carSearchPage(ctx context.Context, kind, keyword, cursor, searc
 	return entities, next, nil
 }
 
-func newSodaSearchID() string {
+func newSodaUUID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
 	b[6] = (b[6] & 0x0f) | 0x40
@@ -318,17 +292,34 @@ type sodaVideoModel struct {
 	} `json:"video_list"`
 }
 
+// resolveMediaPlayer asks media-player with the login. A session the server no
+// longer accepts must not cost free songs their lossless tiers.
+func (c *Client) resolveMediaPlayer(ctx context.Context, trackID string, quality platform.Quality) (*platform.DownloadInfo, error) {
+	cookie := c.desktopCookie()
+	info, err := c.fetchMediaPlayer(ctx, trackID, quality, cookie)
+	if cookie != "" && sodaLoginRejected(err) {
+		if c.logger != nil {
+			c.logger.Warn("soda: login rejected by media-player, continue without it", "error", err)
+		}
+		return c.fetchMediaPlayer(ctx, trackID, quality, "")
+	}
+	return info, err
+}
+
 // fetchMediaPlayer resolves a track through /luna/media-player. Without a cookie
 // free songs come back whole in every tier up to lossless FLAC, while member
 // songs are cut to a 30-60 s clip; H5 never lists more than 256k AAC.
 func (c *Client) fetchMediaPlayer(ctx context.Context, trackID string, quality platform.Quality, cookie string) (*platform.DownloadInfo, error) {
-	account := &Client{httpClient: c.httpClient, cookie: cookie}
-	params := account.pcAppParams()
+	params := sodaPCParams(c.pcDevice())
 	params.Set("device_platform", "web")
 	params.Set("media_type", "track")
 	params.Set("media_id", trackID)
 	params.Set("queue_type", "search_one_track")
-	body, err := account.getJSON(ctx, sodaMediaPlayerURL+"?"+params.Encode())
+	// This one endpoint is called by the web player inside the desktop client.
+	body, err := c.accountRequest(ctx, http.MethodGet, sodaMediaPlayerURL+"?"+params.Encode(), map[string]string{
+		"User-Agent": sodaUserAgent,
+		"Accept":     "application/json, text/plain, */*",
+	}, cookie, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -431,12 +422,21 @@ func (c *Client) downloadInfoFrom(playInfos []sodaPlayInfo, trackID string, qual
 	return &platform.DownloadInfo{
 		URL:           rawURL,
 		CandidateURLs: candidates,
-		Headers:       map[string]string{"User-Agent": sodaUserAgent, "X-Soda-Play-Auth": playInfo.PlayAuth},
+		Headers:       sodaMediaHeaders(playInfo.PlayAuth),
 		Size:          playInfo.Size,
 		Format:        firstNonEmptyString(strings.ToLower(playInfo.Format), "m4a"),
 		Bitrate:       bitrate,
 		Quality:       mapSodaQuality(playInfo, bitrate),
 		Downloader:    c.DownloadAndDecrypt,
+	}
+}
+
+// sodaMediaHeaders are the headers of a CDN download. It never carries a login.
+func sodaMediaHeaders(playAuth string) map[string]string {
+	return map[string]string{
+		"User-Agent":       sodaPCUserAgent,
+		"Accept-Encoding":  "identity",
+		"X-Soda-Play-Auth": playAuth,
 	}
 }
 

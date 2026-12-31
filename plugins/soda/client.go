@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	sodaUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+	sodaUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
 	sodaAid       = "386088"
 )
 
@@ -45,7 +45,8 @@ var (
 
 type Client struct {
 	httpClient  *http.Client
-	cookie      string
+	cookie      string // guarded by account.mu
+	account     sodaAccount
 	logger      bot.Logger
 	persistFunc func(map[string]string) error
 }
@@ -259,11 +260,17 @@ func NewClient(cookie string, timeout time.Duration, logger bot.Logger) *Client 
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	return &Client{
+	client := &Client{
 		httpClient: &http.Client{Timeout: timeout},
-		cookie:     strings.TrimSpace(cookie),
 		logger:     logger,
 	}
+	client.loadLogin(func(key string) string {
+		if key == "cookie" {
+			return cookie
+		}
+		return ""
+	})
+	return client
 }
 
 func (c *Client) SetAPIProxy(cfg httpproxy.Config) error {
@@ -633,12 +640,18 @@ func (c *Client) DownloadAndDecrypt(ctx context.Context, info *platform.Download
 	return 0, fmt.Errorf("soda: no download url available")
 }
 
+// desktopCookie returns the login for desktop requests, empty without a usable one.
+func (c *Client) desktopCookie() string { return c.liveCookie() }
+
+// desktopLoginAllowed reports why a desktop login cannot be used, if so.
+func (c *Client) desktopLoginAllowed() error { return nil }
+
 func (c *Client) FetchDownloadInfo(ctx context.Context, trackID string, quality platform.Quality) (*platform.DownloadInfo, error) {
 	trackID = strings.TrimSpace(trackID)
 	if trackID == "" {
 		return nil, platform.NewNotFoundError("soda", "track", trackID)
 	}
-	info, err := c.fetchMediaPlayer(ctx, trackID, quality, c.Cookie())
+	info, err := c.resolveMediaPlayer(ctx, trackID, quality)
 	if err == nil {
 		return info, nil
 	}
@@ -846,8 +859,7 @@ func (c *Client) fetchPlayInfos(ctx context.Context, playerInfoURL string) ([]so
 		return nil, fmt.Errorf("soda: player info url missing")
 	}
 	// The URL carries its own signature; account cookies stay on API hosts.
-	playerClient := &Client{httpClient: c.httpClient}
-	body, err := playerClient.getJSON(ctx, playerInfoURL)
+	body, err := c.getJSON(ctx, playerInfoURL)
 	if err != nil {
 		return nil, err
 	}
@@ -872,6 +884,8 @@ func (c *Client) fetchPlayInfos(ctx context.Context, playerInfoURL string) ([]so
 	return list, nil
 }
 
+// getJSON and fetchHTML read public or self-signed addresses and never carry the
+// login; accountRequest does.
 func (c *Client) getJSON(ctx context.Context, rawURL string) ([]byte, error) {
 	return c.doRequest(ctx, rawURL, "application/json, text/plain, */*")
 }
@@ -890,9 +904,6 @@ func (c *Client) doRequest(ctx context.Context, rawURL string, accept string) ([
 		accept = "*/*"
 	}
 	req.Header.Set("Accept", accept)
-	if strings.TrimSpace(c.cookie) != "" {
-		req.Header.Set("Cookie", c.cookie)
-	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, redactSodaRequestError(err)

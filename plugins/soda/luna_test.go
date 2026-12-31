@@ -139,22 +139,6 @@ func TestMediaPlayerNeverServesClips(t *testing.T) {
 	}
 }
 
-func TestPCDeviceStaysWithTheLogin(t *testing.T) {
-	device := func(cookie string) string {
-		id, iid := (&Client{cookie: cookie}).pcDevice()
-		if len(id) != 19 || len(iid) != 16 {
-			t.Fatalf("device %q iid %q have the wrong length", id, iid)
-		}
-		return id + iid
-	}
-	if device("sessionid=a; ttwid=1") != device("ttwid=2; sessionid=a") {
-		t.Fatal("the same login got two devices")
-	}
-	if device("sessionid=a") == device("sessionid=b") || device("") != device("") {
-		t.Fatal("devices must differ between logins and stay fixed without one")
-	}
-}
-
 func TestReadMediaTimesOutOnSilenceOnly(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for i := 0; i < 6; i++ {

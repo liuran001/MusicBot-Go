@@ -41,8 +41,8 @@ func TestClientGetLunaJSONUsesUnsignedAndroidContract(t *testing.T) {
 			if got := req.Header.Get("User-Agent"); got != wantUserAgent {
 				t.Fatalf("User-Agent = %q, want %q", got, wantUserAgent)
 			}
-			if got := req.Header.Get("Cookie"); got != cookie {
-				t.Fatalf("Cookie = %q, want %q", got, cookie)
+			if got := req.Header.Get("Cookie"); got != "" {
+				t.Fatalf("Cookie = %q, the desktop login must not use the phone identity", got)
 			}
 			if got := req.Header.Get("Content-Type"); got != "application/json; charset=UTF-8" {
 				t.Fatalf("Content-Type = %q", got)
@@ -68,7 +68,7 @@ func TestClientGetLunaJSONUsesUnsignedAndroidContract(t *testing.T) {
 	}
 }
 
-func TestClientGetLunaJSONRetriesForbiddenCookieAnonymously(t *testing.T) {
+func TestClientGetPCPlaylistJSONRetriesForbiddenCookieAnonymously(t *testing.T) {
 	const (
 		cookie      = "sessionid=expired-session"
 		successBody = `{"status_code":0,"result_groups":[{"data":[]}]}`
@@ -101,15 +101,15 @@ func TestClientGetLunaJSONRetriesForbiddenCookieAnonymously(t *testing.T) {
 		})},
 	}
 
-	body, err := client.getLunaJSON(context.Background(), "/luna/search/track", url.Values{
-		"q":      {"retry me"},
-		"cursor": {"0"},
+	body, err := client.getPCPlaylistJSON(context.Background(), url.Values{
+		"playlist_id": {"p"},
+		"cursor":      {"0"},
 	})
 	if err != nil {
-		t.Fatalf("getLunaJSON() error = %v", err)
+		t.Fatalf("getPCPlaylistJSON() error = %v", err)
 	}
 	if string(body) != successBody {
-		t.Fatalf("getLunaJSON() body = %q", body)
+		t.Fatalf("getPCPlaylistJSON() body = %q", body)
 	}
 	if requestCount != 2 {
 		t.Fatalf("request count = %d, want 2", requestCount)
@@ -119,7 +119,7 @@ func TestClientGetLunaJSONRetriesForbiddenCookieAnonymously(t *testing.T) {
 	}
 }
 
-func TestClientGetLunaJSONDoesNotRetryOtherFailures(t *testing.T) {
+func TestClientGetPCPlaylistJSONDoesNotRetryOtherFailures(t *testing.T) {
 	tests := []struct {
 		name   string
 		cookie string
@@ -153,9 +153,9 @@ func TestClientGetLunaJSONDoesNotRetryOtherFailures(t *testing.T) {
 				})},
 			}
 
-			body, err := client.getLunaJSON(context.Background(), "/luna/search/track", url.Values{"q": {"no retry"}})
+			body, err := client.getPCPlaylistJSON(context.Background(), url.Values{"playlist_id": {"p"}})
 			if err == nil {
-				t.Fatalf("getLunaJSON() = %q, want error", body)
+				t.Fatalf("getPCPlaylistJSON() = %q, want error", body)
 			}
 			if requestCount != 1 {
 				t.Fatalf("request count = %d, want 1", requestCount)
