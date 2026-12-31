@@ -43,7 +43,7 @@ var widevineSystemID = []byte{
 //   - A valid media-user-token (for WebPlayback + license acquisition)
 //   - Widevine L3 device credentials (client_id.bin + private_key.pem)
 //     embedded at build time or loaded at runtime.
-func (c *Client) decryptTrackToFile(ctx context.Context, trackID string, device *widevine.Device, destPath string) (int64, error) {
+func (c *Client) decryptTrackToFile(ctx context.Context, trackID string, device *widevine.Device, destPath string, progress func(written, total int64)) (int64, error) {
 	if device == nil {
 		return 0, fmt.Errorf("widevine device not configured")
 	}
@@ -87,7 +87,7 @@ func (c *Client) decryptTrackToFile(ctx context.Context, trackID string, device 
 
 	// Step 3: Stream the encrypted mp4 to a scratch file next to the output.
 	encPath := destPath + ".enc"
-	encSize, err := c.downloadToFile(ctx, mp4URL, encPath)
+	encSize, err := c.downloadToFile(ctx, mp4URL, encPath, progress)
 	if err != nil {
 		return 0, fmt.Errorf("download encrypted mp4: %w", err)
 	}

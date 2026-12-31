@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/liuran001/MusicBot-Go/bot/download"
 	"github.com/liuran001/MusicBot-Go/bot/httpproxy"
 	logpkg "github.com/liuran001/MusicBot-Go/bot/logger"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
@@ -506,7 +507,7 @@ func (c *Client) fetchDecrypted(_ context.Context, trackID string) (*platform.Do
 
 	downloadFn := func(ctx context.Context, info *platform.DownloadInfo, destPath string, progress func(written, total int64)) (int64, error) {
 		// Decrypts straight to destPath — the track never sits in a []byte here.
-		if _, err := c.decryptTrackToFile(ctx, trackID, c.wvDevice, destPath); err != nil {
+		if _, err := c.decryptTrackToFile(ctx, trackID, c.wvDevice, destPath, progress); err != nil {
 			return 0, fmt.Errorf("applemusic: decrypt track %s: %w", trackID, err)
 		}
 
@@ -661,14 +662,11 @@ func (c *Client) fetchViaWrapper(ctx context.Context, trackID string, quality pl
 		// alacfix — which is what used to push the container past its memory
 		// limit and get the process OOM-killed on small hosts.
 		encPath := destPath + ".enc"
-		encSize, err := c.downloadToFile(ctx, media.MP4URL, encPath)
+		_, err = c.downloadToFile(ctx, media.MP4URL, encPath, progress)
 		if err != nil {
 			return 0, fmt.Errorf("download encrypted mp4: %w", err)
 		}
 		defer os.Remove(encPath)
-		if progress != nil {
-			progress(encSize/2, encSize)
-		}
 
 		encFile, err := os.Open(encPath)
 		if err != nil {
@@ -802,42 +800,16 @@ func (c *Client) downloadURL(ctx context.Context, targetURL string) ([]byte, err
 	return io.ReadAll(resp.Body)
 }
 
-// downloadToFile streams a URL straight to path and returns the bytes written,
-// never holding the body in memory.
-//
-// This is the path used for encrypted track data, which can be tens of
-// megabytes for lossless: buffering it would dominate the process's memory
-// footprint for the entire download→decrypt→remux→alacfix chain.
-func (c *Client) downloadToFile(ctx context.Context, targetURL, path string) (int64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
-	if err != nil {
+// downloadToFile stores the encrypted media behind targetURL at path and returns
+// its size.
+func (c *Client) downloadToFile(ctx context.Context, targetURL, path string, progress func(written, total int64)) (int64, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return 0, err
 	}
-	req.Header.Set("User-Agent", appleMusicUA)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("HTTP %d for %s", resp.StatusCode, targetURL)
-	}
-
-	f, err := createFile(path)
-	if err != nil {
-		return 0, err
-	}
-	n, err := io.Copy(f, resp.Body)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		_ = os.Remove(path)
-		return 0, fmt.Errorf("write %s: %w", path, err)
-	}
-	return n, nil
+	return download.ToFile(ctx, c.httpClient, &platform.DownloadInfo{
+		URL:     targetURL,
+		Headers: map[string]string{"User-Agent": appleMusicUA},
+	}, path, progress)
 }
 
 // createFile creates a file for writing, creating parent directories as needed.

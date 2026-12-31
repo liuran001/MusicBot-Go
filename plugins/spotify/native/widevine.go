@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+
+	"github.com/liuran001/MusicBot-Go/bot/download"
+	"github.com/liuran001/MusicBot-Go/bot/platform"
 
 	widevine "github.com/iyear/gowidevine"
 	"github.com/iyear/gowidevine/widevinepb"
@@ -336,21 +338,6 @@ func acquireContentKey(ctx context.Context, hc *http.Client, auth WebAuth, devic
 // On failure dst may already hold partial output, so a caller that retries must
 // supply a fresh destination for each attempt.
 func downloadAndDecryptMP4(ctx context.Context, hc *http.Client, cdnURL string, keys []*widevine.Key, dst io.Writer) error {
-	parsed, err := url.Parse(cdnURL)
-	if err != nil {
-		return fmt.Errorf("bad cdn url: %w", err)
-	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
-	resp, err := hc.Do(req)
-	if err != nil {
-		return fmt.Errorf("cdn download: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("cdn HTTP %d: %s", resp.StatusCode, string(b))
-	}
-
 	tmp, err := os.CreateTemp("", "spotify-cenc-*.mp4")
 	if err != nil {
 		return fmt.Errorf("create scratch file: %w", err)
@@ -358,11 +345,8 @@ func downloadAndDecryptMP4(ctx context.Context, hc *http.Client, cdnURL string, 
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
 
-	if _, err := io.Copy(tmp, resp.Body); err != nil {
-		return fmt.Errorf("read cdn body: %w", err)
-	}
-	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("rewind scratch file: %w", err)
+	if _, err := download.ToFile(ctx, hc, &platform.DownloadInfo{URL: cdnURL}, tmp.Name(), nil); err != nil {
+		return fmt.Errorf("cdn download: %w", err)
 	}
 	if err := widevine.DecryptMP4Auto(tmp, keys, dst); err != nil {
 		return fmt.Errorf("decrypt mp4: %w", err)
