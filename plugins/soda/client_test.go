@@ -385,101 +385,33 @@ func TestSodaDurationComparisonAllowsGenuineShortTrack(t *testing.T) {
 	}
 }
 
-func TestEnsureSodaPlayableLosslessFLAC_RewritesAfterValidation(t *testing.T) {
-	tmpDir := t.TempDir()
-	srcPath := filepath.Join(tmpDir, "track.mp4")
-	dstPath := filepath.Join(tmpDir, "track.flac")
-	if err := os.WriteFile(srcPath, []byte("mp4"), 0o644); err != nil {
-		t.Fatalf("write src: %v", err)
+func TestEnsureSodaPlayableLosslessFLACDeliversOnlyValidAudio(t *testing.T) {
+	extract, validate := sodaExtractLosslessFLAC, sodaValidateAudioFile
+	defer func() { sodaExtractLosslessFLAC, sodaValidateAudioFile = extract, validate }()
+	sodaExtractLosslessFLAC = func(_ context.Context, _, dst string) error {
+		return os.WriteFile(dst, []byte("flac"), 0o644)
 	}
-
-	originalExtract := sodaExtractLosslessFLAC
-	originalRewrite := sodaRewriteLosslessFLAC
-	originalValidate := sodaValidateAudioFile
-	t.Cleanup(func() {
-		sodaExtractLosslessFLAC = originalExtract
-		sodaRewriteLosslessFLAC = originalRewrite
-		sodaValidateAudioFile = originalValidate
-	})
-
-	var validateCalls []string
-	sodaExtractLosslessFLAC = func(_ context.Context, gotSrc, gotDst string) error {
-		if gotSrc != srcPath {
-			t.Fatalf("extract src = %q, want %q", gotSrc, srcPath)
-		}
-		if filepath.Ext(gotDst) != ".flac" || !strings.Contains(gotDst, ".extracting") {
-			t.Fatalf("extract dst = %q, want *.extracting.flac", gotDst)
-		}
-		return os.WriteFile(gotDst, []byte("extracted-flac"), 0o644)
-	}
-	sodaRewriteLosslessFLAC = func(_ context.Context, gotSrc, gotDst string) error {
-		if filepath.Ext(gotSrc) != ".flac" || !strings.Contains(gotSrc, ".extracting") {
-			t.Fatalf("rewrite src = %q, want *.extracting.flac", gotSrc)
-		}
-		if filepath.Ext(gotDst) != ".flac" || !strings.Contains(gotDst, ".rewritten") {
-			t.Fatalf("rewrite dst = %q, want *.rewritten.flac", gotDst)
-		}
-		return os.WriteFile(gotDst, []byte("rewritten-flac"), 0o644)
-	}
-	sodaValidateAudioFile = func(_ context.Context, gotPath, codec string) error {
-		if codec != "flac" {
-			t.Fatalf("validate codec = %q, want flac", codec)
-		}
-		validateCalls = append(validateCalls, gotPath)
-		return nil
-	}
-
-	if err := ensureSodaPlayableLosslessFLAC(context.Background(), srcPath, dstPath); err != nil {
-		t.Fatalf("ensureSodaPlayableLosslessFLAC() error = %v", err)
-	}
-	if got := string(mustReadFile(t, dstPath)); got != "rewritten-flac" {
-		t.Fatalf("dst content = %q, want rewritten-flac", got)
-	}
-	if len(validateCalls) != 2 || !strings.Contains(validateCalls[0], ".extracting") || !strings.Contains(validateCalls[1], ".rewritten") {
-		t.Fatalf("validate calls = %#v, want extracting then rewritten paths", validateCalls)
+	for name, invalid := range map[string]error{"valid": nil, "invalid": errors.New("decode failed")} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			dst := filepath.Join(dir, "track.flac")
+			sodaValidateAudioFile = func(context.Context, string, string) error { return invalid }
+			err := ensureSodaPlayableLosslessFLAC(context.Background(), filepath.Join(dir, "track.mp4"), dst)
+			files, _ := os.ReadDir(dir)
+			if invalid != nil {
+				if !errors.Is(err, invalid) || len(files) != 0 {
+					t.Fatalf("err = %v, files left = %v", err, files)
+				}
+				return
+			}
+			if err != nil || len(files) != 1 || string(mustReadFile(t, dst)) != "flac" {
+				t.Fatalf("err = %v, files = %v", err, files)
+			}
+		})
 	}
 }
 
-func TestEnsureSodaPlayableLosslessFLAC_FailsWhenRewriteValidationFails(t *testing.T) {
-	tmpDir := t.TempDir()
-	srcPath := filepath.Join(tmpDir, "track.mp4")
-	dstPath := filepath.Join(tmpDir, "track.flac")
-	if err := os.WriteFile(srcPath, []byte("mp4"), 0o644); err != nil {
-		t.Fatalf("write src: %v", err)
-	}
-
-	originalExtract := sodaExtractLosslessFLAC
-	originalRewrite := sodaRewriteLosslessFLAC
-	originalValidate := sodaValidateAudioFile
-	t.Cleanup(func() {
-		sodaExtractLosslessFLAC = originalExtract
-		sodaRewriteLosslessFLAC = originalRewrite
-		sodaValidateAudioFile = originalValidate
-	})
-
-	sodaExtractLosslessFLAC = func(_ context.Context, _, gotDst string) error {
-		return os.WriteFile(gotDst, []byte("extracted-flac"), 0o644)
-	}
-	sodaRewriteLosslessFLAC = func(_ context.Context, _, gotDst string) error {
-		return os.WriteFile(gotDst, []byte("rewritten-flac"), 0o644)
-	}
-	sodaValidateAudioFile = func(_ context.Context, gotPath, _ string) error {
-		if strings.Contains(gotPath, ".rewritten") {
-			return errors.New("decode failed")
-		}
-		return nil
-	}
-
-	err := ensureSodaPlayableLosslessFLAC(context.Background(), srcPath, dstPath)
-	if err == nil || !strings.Contains(err.Error(), "validate rewritten soda flac") {
-		t.Fatalf("ensureSodaPlayableLosslessFLAC() error = %v, want rewrite validation error", err)
-	}
-	if _, statErr := os.Stat(dstPath); !os.IsNotExist(statErr) {
-		t.Fatalf("dst should not exist, stat err = %v", statErr)
-	}
-}
-
-func TestClientDownloadAndDecryptOnce_LosslessMP4KeepsDecryptedData(t *testing.T) {
+func TestClientDownloadAndDecrypt_LosslessMP4KeepsDecryptedData(t *testing.T) {
 	tmpDir := t.TempDir()
 	destPath := filepath.Join(tmpDir, "track.mp4")
 	rawData := []byte("0000ftyp0000fLaCraw-lossless-data")

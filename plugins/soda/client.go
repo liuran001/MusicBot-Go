@@ -35,7 +35,6 @@ const (
 
 var (
 	sodaExtractLosslessFLAC = extractSodaLosslessFLAC
-	sodaRewriteLosslessFLAC = rewriteSodaLosslessFLAC
 	sodaValidateAudioFile   = validateSodaAudioFile
 	sodaEnsurePlayableFLAC  = ensureSodaPlayableLosslessFLAC
 	sodaProbeAudioCodec     = probeAudioCodec
@@ -1774,6 +1773,9 @@ func decryptSodaSample(block cipher.Block, sample []byte, senc sodaSencSample) (
 		}
 		decrypted = append(decrypted, sample[ptr:ptr+clearBytes]...)
 		ptr += clearBytes
+// extractSodaLosslessFLAC takes the FLAC frames out of the MP4 container as they
+// are: the stream header already carries the length and MD5, and encoding them
+// again took ten seconds a song on a one-core server.
 		if encryptedBytes == 0 {
 			continue
 		}
@@ -1805,7 +1807,7 @@ func extractSodaLosslessFLAC(ctx context.Context, srcPath, dstPath string) error
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, ffmpegPath, "-y", "-i", srcPath, "-vn", "-c:a", "copy", dstPath)
+	cmd := exec.CommandContext(ctx, ffmpegPath, "-y", "-i", srcPath, "-map", "0:a:0", "-map_metadata", "-1", "-c:a", "copy", dstPath)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -1821,10 +1823,8 @@ func ensureSodaPlayableLosslessFLAC(ctx context.Context, srcPath, dstPath string
 		ext = ".flac"
 	}
 	tmpExtractedPath := base + ".extracting" + ext
-	tmpRewrittenPath := base + ".rewritten" + ext
 	defer func() {
 		_ = os.Remove(tmpExtractedPath)
-		_ = os.Remove(tmpRewrittenPath)
 		if retErr != nil {
 			_ = os.Remove(dstPath)
 		}
@@ -1836,37 +1836,8 @@ func ensureSodaPlayableLosslessFLAC(ctx context.Context, srcPath, dstPath string
 	if err := sodaValidateAudioFile(ctx, tmpExtractedPath, "flac"); err != nil {
 		return fmt.Errorf("validate extracted soda flac: %w", err)
 	}
-	if err := sodaRewriteLosslessFLAC(ctx, tmpExtractedPath, tmpRewrittenPath); err != nil {
-		return fmt.Errorf("rewrite extracted soda flac: %w", err)
-	}
-	if err := sodaValidateAudioFile(ctx, tmpRewrittenPath, "flac"); err != nil {
-		return fmt.Errorf("validate rewritten soda flac: %w", err)
-	}
-	if err := os.Rename(tmpRewrittenPath, dstPath); err != nil {
+	if err := os.Rename(tmpExtractedPath, dstPath); err != nil {
 		return err
-	}
-	return nil
-}
-
-func rewriteSodaLosslessFLAC(ctx context.Context, srcPath, dstPath string) error {
-	ffmpegPath, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		return err
-	}
-	cmd := exec.CommandContext(ctx, ffmpegPath,
-		"-y",
-		"-i", srcPath,
-		"-map", "0:a:0",
-		"-map_metadata", "-1",
-		"-vn",
-		"-c:a", "flac",
-		"-compression_level", "12",
-		dstPath,
-	)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("rewrite soda flac: %w, stderr: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return nil
 }
