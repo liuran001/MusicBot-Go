@@ -27,10 +27,6 @@ pl_track_count = "曲数"
 pl_description = "概要"
 
 # --- episode (multi-part) picker ---
-pl_prev_page_arrow = "⬅️ 前へ"
-pl_next_page_arrow = "➡️ 次へ"
-pl_home_arrow = "🏠 ホーム"
-pl_last_page_arrow = "⏭️ 最後のページ"
 pl_back_to_search = "↩️ 検索結果に戻る"
 pl_episode_close = "❌ 閉じる"
 pl_title = "タイトル"

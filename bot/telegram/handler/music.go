@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-flac/go-flac"
@@ -454,14 +455,8 @@ func (h *MusicHandler) Handle(ctx context.Context, b *telego.Bot, update *telego
 			LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true},
 			ReplyParameters:    &telego.ReplyParameters{MessageID: message.MessageID},
 		}
-		if h.RateLimiter != nil {
-			if _, err := telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params); err != nil && h.Logger != nil {
-				h.Logger.Warn("failed to send help message", "chatID", message.Chat.ID, "error", err)
-			}
-		} else {
-			if _, err := b.SendMessage(ctx, params); err != nil && h.Logger != nil {
-				h.Logger.Warn("failed to send help message", "chatID", message.Chat.ID, "error", err)
-			}
+		if _, err := telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params); err != nil && h.Logger != nil {
+			h.Logger.Warn("failed to send help message", "chatID", message.Chat.ID, "error", err)
 		}
 		return
 	}
@@ -478,14 +473,8 @@ func (h *MusicHandler) Handle(ctx context.Context, b *telego.Bot, update *telego
 				Text:            tr(ctx, "input_content"),
 				ReplyParameters: &telego.ReplyParameters{MessageID: message.MessageID},
 			}
-			if h.RateLimiter != nil {
-				if _, err := telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params); err != nil && h.Logger != nil {
-					h.Logger.Warn("failed to send music usage prompt", "chatID", message.Chat.ID, "error", err)
-				}
-			} else {
-				if _, err := b.SendMessage(ctx, params); err != nil && h.Logger != nil {
-					h.Logger.Warn("failed to send music usage prompt", "chatID", message.Chat.ID, "error", err)
-				}
+			if _, err := telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params); err != nil && h.Logger != nil {
+				h.Logger.Warn("failed to send music usage prompt", "chatID", message.Chat.ID, "error", err)
 			}
 			return
 		}
@@ -509,14 +498,8 @@ func (h *MusicHandler) Handle(ctx context.Context, b *telego.Bot, update *telego
 			Text:            tr(ctx, "no_results"),
 			ReplyParameters: &telego.ReplyParameters{MessageID: message.MessageID},
 		}
-		if h.RateLimiter != nil {
-			if _, err := telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params); err != nil && h.Logger != nil {
-				h.Logger.Warn("failed to send no-results message", "chatID", message.Chat.ID, "error", err)
-			}
-		} else {
-			if _, err := b.SendMessage(ctx, params); err != nil && h.Logger != nil {
-				h.Logger.Warn("failed to send no-results message", "chatID", message.Chat.ID, "error", err)
-			}
+		if _, err := telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params); err != nil && h.Logger != nil {
+			h.Logger.Warn("failed to send no-results message", "chatID", message.Chat.ID, "error", err)
 		}
 		return
 	}
@@ -529,14 +512,8 @@ func (h *MusicHandler) Handle(ctx context.Context, b *telego.Bot, update *telego
 					Text:            tr(ctx, "input_content"),
 					ReplyParameters: &telego.ReplyParameters{MessageID: message.MessageID},
 				}
-				if h.RateLimiter != nil {
-					if _, err := telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params); err != nil && h.Logger != nil {
-						h.Logger.Warn("failed to send platform command usage prompt", "chatID", message.Chat.ID, "error", err)
-					}
-				} else {
-					if _, err := b.SendMessage(ctx, params); err != nil && h.Logger != nil {
-						h.Logger.Warn("failed to send platform command usage prompt", "chatID", message.Chat.ID, "error", err)
-					}
+				if _, err := telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params); err != nil && h.Logger != nil {
+					h.Logger.Warn("failed to send platform command usage prompt", "chatID", message.Chat.ID, "error", err)
 				}
 				return
 			}
@@ -767,13 +744,7 @@ func (h *MusicHandler) notifyDownloadRejected(ctx context.Context, b *telego.Bot
 		Text:            text,
 		ReplyParameters: buildReplyParams(message),
 	}
-	if h.RateLimiter != nil {
-		if _, sendErr := telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params); sendErr != nil && h.Logger != nil {
-			h.Logger.Warn("failed to send download rejection", "chatID", message.Chat.ID, "error", sendErr)
-		}
-		return
-	}
-	if _, sendErr := b.SendMessage(ctx, params); sendErr != nil && h.Logger != nil {
+	if _, sendErr := telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params); sendErr != nil && h.Logger != nil {
 		h.Logger.Warn("failed to send download rejection", "chatID", message.Chat.ID, "error", sendErr)
 	}
 }
@@ -1139,11 +1110,7 @@ func (h *MusicHandler) tryPresentDirectEpisodes(ctx context.Context, b *telego.B
 	if message.MessageThreadID != 0 {
 		params.MessageThreadID = message.MessageThreadID
 	}
-	if h.RateLimiter != nil {
-		_, err = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, err = b.SendMessage(ctx, params)
-	}
+	_, err = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
 	if err != nil {
 		return true, err
 	}
@@ -1992,6 +1959,21 @@ func (h *MusicHandler) shouldSilentAutoFetch(message *telego.Message) bool {
 	return !strings.HasPrefix(strings.TrimSpace(message.Text), "/")
 }
 
+var lastFileStamp atomic.Int64
+
+// nextFileStamp is the current time in microseconds, moved on when it was given
+// out before: two preparations of one song must not share file names, and the
+// clock of Windows stands still for longer than a preparation takes to start.
+func nextFileStamp() int64 {
+	for {
+		last := lastFileStamp.Load()
+		stamp := max(time.Now().UnixMicro(), last+1)
+		if lastFileStamp.CompareAndSwap(last, stamp) {
+			return stamp
+		}
+	}
+}
+
 func (h *MusicHandler) downloadAndPrepareFromPlatform(ctx context.Context, plat platform.Platform, track *platform.Track, trackID string, info *platform.DownloadInfo, msg *telego.Message, b *telego.Bot, message *telego.Message, songInfo *botpkg.SongInfo, externalProgress func(written, total int64)) (musicPath string, picPath string, cleanupList []string, retErr error) {
 	cleanupList = make([]string, 0, 4)
 	defer func() {
@@ -2030,7 +2012,7 @@ func (h *MusicHandler) downloadAndPrepareFromPlatform(ctx context.Context, plat 
 		songInfo.QualityVerified = plat == nil || !needsPreparedAudioQualityVerification(plat.Name(), songInfo.Quality)
 	}
 
-	stamp := time.Now().UnixMicro()
+	stamp := nextFileStamp()
 	musicFileName := fmt.Sprintf("%d-%s.%s", stamp, sanitizeFileName(track.Title), info.Format)
 	filePath := filepath.Join(h.CacheDir, musicFileName)
 	cleanupList = append(cleanupList, preparedAudioCleanupPaths(filePath)...)
@@ -2075,21 +2057,11 @@ func (h *MusicHandler) downloadAndPrepareFromPlatform(ctx context.Context, plat 
 			MessageID: msg.MessageID,
 			Text:      text,
 		}
-		if h.RateLimiter != nil {
-			if editedMsg, err := telegram.EditMessageTextBestEffort(ctx, h.RateLimiter, b, editParams); err == nil {
-				if editedMsg != nil {
-					msg = editedMsg
-				} else {
-					msg.Text = text
-				}
-			}
-		} else {
-			if editedMsg, err := b.EditMessageText(ctx, editParams); err == nil {
-				if editedMsg != nil {
-					msg = editedMsg
-				} else {
-					msg.Text = text
-				}
+		if editedMsg, err := telegram.EditMessageTextBestEffort(ctx, h.RateLimiter, b, editParams); err == nil {
+			if editedMsg != nil {
+				msg = editedMsg
+			} else {
+				msg.Text = text
 			}
 		}
 	}
@@ -2850,11 +2822,7 @@ func (h *MusicHandler) refreshQueuedStatuses(ctx context.Context) {
 		}
 		var editedMsg *telego.Message
 		var err error
-		if h.RateLimiter != nil {
-			editedMsg, err = telegram.EditMessageTextBestEffort(ctx, h.RateLimiter, entry.bot, params)
-		} else {
-			editedMsg, err = entry.bot.EditMessageText(ctx, params)
-		}
+		editedMsg, err = telegram.EditMessageTextBestEffort(ctx, h.RateLimiter, entry.bot, params)
 		if err == nil {
 			if editedMsg != nil {
 				h.updateQueuedStatusMessage(entry.message.MessageID, editedMsg)
@@ -3008,11 +2976,7 @@ func (h *MusicHandler) sendMusicDirect(ctx context.Context, b *telego.Bot, messa
 
 	var audio *telego.Message
 	var err error
-	if h.RateLimiter != nil {
-		audio, err = telegram.SendAudioWithRetry(uploadCtx, h.RateLimiter, b, params)
-	} else {
-		audio, err = b.SendAudio(uploadCtx, params)
-	}
+	audio, err = telegram.SendAudioWithRetry(uploadCtx, h.RateLimiter, b, params)
 	if err != nil && (strings.Contains(fmt.Sprintf("%v", err), "replied message not found") || strings.Contains(fmt.Sprintf("%v", err), "message to be replied not found")) {
 		params.ReplyParameters = nil
 		if songInfo.FileID == "" {
@@ -3026,11 +2990,7 @@ func (h *MusicHandler) sendMusicDirect(ctx context.Context, b *telego.Bot, messa
 				params.Thumbnail = thumbUpload
 			}
 		}
-		if h.RateLimiter != nil {
-			audio, err = telegram.SendAudioWithRetry(uploadCtx, h.RateLimiter, b, params)
-		} else {
-			audio, err = b.SendAudio(uploadCtx, params)
-		}
+		audio, err = telegram.SendAudioWithRetry(uploadCtx, h.RateLimiter, b, params)
 	}
 	if err != nil && strings.Contains(fmt.Sprintf("%v", err), "file must be non-empty") && songInfo.FileID == "" {
 		params.Thumbnail = nil
@@ -3043,11 +3003,7 @@ func (h *MusicHandler) sendMusicDirect(ctx context.Context, b *telego.Bot, messa
 		}
 		defer file.Close()
 		params.Audio = telego.InputFile{File: file}
-		if h.RateLimiter != nil {
-			audio, err = telegram.SendAudioWithRetry(uploadCtx, h.RateLimiter, b, params)
-		} else {
-			audio, err = b.SendAudio(uploadCtx, params)
-		}
+		audio, err = telegram.SendAudioWithRetry(uploadCtx, h.RateLimiter, b, params)
 	}
 	return audio, err
 }
@@ -3068,18 +3024,10 @@ func sendStatusMessage(ctx context.Context, b *telego.Bot, rateLimiter *telegram
 	}
 	var msg *telego.Message
 	var err error
-	if rateLimiter != nil {
-		msg, err = telegram.SendMessageWithRetry(ctx, rateLimiter, b, params)
-	} else {
-		msg, err = b.SendMessage(ctx, params)
-	}
+	msg, err = telegram.SendMessageWithRetry(ctx, rateLimiter, b, params)
 	if err != nil && replyParams != nil && (strings.Contains(fmt.Sprintf("%v", err), "replied message not found") || strings.Contains(fmt.Sprintf("%v", err), "message to be replied not found")) {
 		params.ReplyParameters = nil
-		if rateLimiter != nil {
-			msg, err = telegram.SendMessageWithRetry(ctx, rateLimiter, b, params)
-		} else {
-			msg, err = b.SendMessage(ctx, params)
-		}
+		msg, err = telegram.SendMessageWithRetry(ctx, rateLimiter, b, params)
 	}
 	return msg, err
 }
@@ -3167,11 +3115,7 @@ func (s *statusSession) EditWithMarkup(text string, markup *telego.InlineKeyboar
 	}
 	var edited *telego.Message
 	var err error
-	if s.rateLimiter != nil {
-		edited, err = telegram.EditMessageTextWithRetry(s.ctx, s.rateLimiter, s.bot, editParams)
-	} else {
-		edited, err = s.bot.EditMessageText(s.ctx, editParams)
-	}
+	edited, err = telegram.EditMessageTextWithRetry(s.ctx, s.rateLimiter, s.bot, editParams)
 	if err == nil && edited != nil {
 		s.msg = edited
 	} else {
@@ -3225,11 +3169,7 @@ func editMessageTextOrSend(ctx context.Context, b *telego.Bot, rateLimiter *tele
 	}
 	var editedMsg *telego.Message
 	var err error
-	if rateLimiter != nil {
-		editedMsg, err = telegram.EditMessageTextWithRetry(ctx, rateLimiter, b, editParams)
-	} else {
-		editedMsg, err = b.EditMessageText(ctx, editParams)
-	}
+	editedMsg, err = telegram.EditMessageTextWithRetry(ctx, rateLimiter, b, editParams)
 	if err == nil {
 		return editedMsg
 	}
@@ -3241,11 +3181,7 @@ func editMessageTextOrSend(ctx context.Context, b *telego.Bot, rateLimiter *tele
 		Text:   text,
 	}
 	var newMsg *telego.Message
-	if rateLimiter != nil {
-		newMsg, err = telegram.SendMessageWithRetry(ctx, rateLimiter, b, sendParams)
-	} else {
-		newMsg, err = b.SendMessage(ctx, sendParams)
-	}
+	newMsg, err = telegram.SendMessageWithRetry(ctx, rateLimiter, b, sendParams)
 	if err != nil {
 		return msg
 	}

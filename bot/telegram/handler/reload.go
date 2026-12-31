@@ -31,11 +31,7 @@ func (h *ReloadHandler) Handle(ctx context.Context, b *telego.Bot, update *teleg
 			ChatID: telego.ChatID{ID: message.Chat.ID},
 			Text:   tr(ctx, "adm_reload_disabled"),
 		}
-		if h.RateLimiter != nil {
-			_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.SendMessage(ctx, params)
-		}
+		_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
 		return
 	}
 
@@ -47,11 +43,7 @@ func (h *ReloadHandler) Handle(ctx context.Context, b *telego.Bot, update *teleg
 			ChatID: telego.ChatID{ID: message.Chat.ID},
 			Text:   tr(ctx, "adm_reload_failed", map[string]any{"Err": err.Error()}),
 		}
-		if h.RateLimiter != nil {
-			_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.SendMessage(ctx, params)
-		}
+		_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
 		return
 	}
 
@@ -59,9 +51,5 @@ func (h *ReloadHandler) Handle(ctx context.Context, b *telego.Bot, update *teleg
 		ChatID: telego.ChatID{ID: message.Chat.ID},
 		Text:   tr(ctx, "adm_reload_done"),
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.SendMessage(ctx, params)
-	}
+	_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
 }

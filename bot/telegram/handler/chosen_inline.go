@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -60,39 +59,13 @@ func (h *ChosenInlineMusicHandler) Handle(ctx context.Context, b *telego.Bot, up
 		return
 	}
 	if strings.HasPrefix(strings.TrimSpace(chosen.ResultID), "z_") {
-		platformName, trackID, qualityValue, randomOK := h.resolveChosenInlineRandomTrack(ctx)
+		platformName, trackID, qualityValue, randomOK := h.Music.randomCachedTrack(ctx)
 		if !randomOK {
 			return
 		}
 		h.handleChosenTrack(ctx, b, chosen, platformName, trackID, qualityValue)
 		return
 	}
-}
-
-func (h *ChosenInlineMusicHandler) resolveChosenInlineRandomTrack(ctx context.Context) (platformName, trackID, qualityValue string, ok bool) {
-	if h == nil || h.Music == nil || h.Music.Repo == nil {
-		return "", "", "", false
-	}
-	info, err := h.Music.Repo.FindRandomCachedSong(ctx)
-	if err != nil || info == nil {
-		return "", "", "", false
-	}
-	platformName = strings.TrimSpace(info.Platform)
-	if platformName == "" {
-		platformName = "netease"
-	}
-	trackID = strings.TrimSpace(info.TrackID)
-	if trackID == "" && info.MusicID > 0 {
-		trackID = strconv.Itoa(info.MusicID)
-	}
-	if trackID == "" {
-		return "", "", "", false
-	}
-	qualityValue = strings.TrimSpace(info.Quality)
-	if qualityValue == "" {
-		qualityValue = "hires"
-	}
-	return platformName, trackID, qualityValue, true
 }
 
 func (h *ChosenInlineMusicHandler) handleChosenTrack(ctx context.Context, b *telego.Bot, chosen *telego.ChosenInlineResult, platformName, trackID, qualityValue string) {
@@ -133,11 +106,7 @@ func (h *ChosenInlineMusicHandler) tryPresentChosenInlineEpisodePicker(ctx conte
 		return false
 	}
 	params := &telego.EditMessageTextParams{InlineMessageID: chosen.InlineMessageID, Text: text, ParseMode: telego.ModeMarkdownV2, LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true}, ReplyMarkup: keyboard}
-	if h.RateLimiter != nil {
-		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.EditMessageText(ctx, params)
-	}
+	_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 	return true
 }
 
@@ -159,11 +128,7 @@ func (h *ChosenInlineMusicHandler) handleChosenCollection(ctx context.Context, b
 	}
 	setInlineText := func(text string) {
 		params := &telego.EditMessageTextParams{InlineMessageID: chosen.InlineMessageID, Text: text}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 	}
 	if !h.Music.ResourceLimiter.Allow(ActionPlaylist, chosen.From.ID, platformName) {
 		setInlineText(tr(ctx, "err_rate_limited"))
@@ -215,11 +180,7 @@ func (h *ChosenInlineMusicHandler) handleChosenCollection(ctx context.Context, b
 		ReplyMarkup:        markup,
 		LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true},
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.EditMessageText(ctx, params)
-	}
+	_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 }
 
 func (h *ChosenInlineMusicHandler) handleChosenEpisodeCollection(ctx context.Context, b *telego.Bot, chosen *telego.ChosenInlineResult, platformName, baseTrackID, qualityValue string) {
@@ -240,21 +201,13 @@ func (h *ChosenInlineMusicHandler) handleChosenEpisodeCollection(ctx context.Con
 	}
 	if !h.Music.ResourceLimiter.Allow(ActionEpisode, chosen.From.ID, platformName) {
 		params := &telego.EditMessageTextParams{InlineMessageID: chosen.InlineMessageID, Text: tr(ctx, "err_rate_limited")}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 		return
 	}
 	episodes, err := provider.ListEpisodes(ctx, baseTrackID)
 	if err != nil || len(episodes) == 0 {
 		params := &telego.EditMessageTextParams{InlineMessageID: chosen.InlineMessageID, Text: tr(ctx, "no_results")}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 		return
 	}
 	text, keyboard := buildInlineEpisodePickerPage(ctx, platformName, baseTrackID, qualityValue, chosen.From.ID, episodes, 1)
@@ -262,11 +215,7 @@ func (h *ChosenInlineMusicHandler) handleChosenEpisodeCollection(ctx context.Con
 		return
 	}
 	params := &telego.EditMessageTextParams{InlineMessageID: chosen.InlineMessageID, Text: text, ParseMode: telego.ModeMarkdownV2, LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true}, ReplyMarkup: keyboard}
-	if h.RateLimiter != nil {
-		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.EditMessageText(ctx, params)
-	}
+	_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 }
 
 func (h *ChosenInlineMusicHandler) ensureInlineCollectionChunk(ctx context.Context, state *inlineCollectionState, page int) error {

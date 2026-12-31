@@ -152,16 +152,7 @@ func (h *SearchHandler) Handle(ctx context.Context, b *telego.Bot, update *teleg
 		}
 	}
 	if strings.TrimSpace(keyword) == "" {
-		params := &telego.SendMessageParams{
-			ChatID:          telego.ChatID{ID: message.Chat.ID},
-			Text:            tr(ctx, "input_keyword"),
-			ReplyParameters: &telego.ReplyParameters{MessageID: message.MessageID},
-		}
-		if h.RateLimiter != nil {
-			_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.SendMessage(ctx, params)
-		}
+		replyText(ctx, h.RateLimiter, b, message, tr(ctx, "input_keyword"))
 		return
 	}
 	h.runSearch(ctx, b, message, keyword, "music")
@@ -189,25 +180,12 @@ func (h *SearchHandler) runSearch(ctx context.Context, b *telego.Bot, message *t
 	}
 	var msgResult *telego.Message
 	var err error
-	if h.RateLimiter != nil {
-		msgResult, err = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, sendParams)
-	} else {
-		msgResult, err = b.SendMessage(ctx, sendParams)
-	}
+	msgResult, err = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, sendParams)
 	if err != nil {
 		return
 	}
 	if h.PlatformManager == nil {
-		params := &telego.EditMessageTextParams{
-			ChatID:    telego.ChatID{ID: msgResult.Chat.ID},
-			MessageID: msgResult.MessageID,
-			Text:      tr(ctx, "no_results"),
-		}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		editText(ctx, h.RateLimiter, b, msgResult, tr(ctx, "no_results"))
 		return
 	}
 
@@ -243,16 +221,7 @@ func (h *SearchHandler) runSearch(ctx context.Context, b *telego.Bot, message *t
 	searchLimit := h.searchLimit(platformName)
 	if err != nil {
 		errorText := userVisibleSearchError(ctx, err)
-		params := &telego.EditMessageTextParams{
-			ChatID:    telego.ChatID{ID: msgResult.Chat.ID},
-			MessageID: msgResult.MessageID,
-			Text:      errorText,
-		}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		editText(ctx, h.RateLimiter, b, msgResult, errorText)
 		return
 	}
 
@@ -308,11 +277,7 @@ func (h *SearchHandler) runSearch(ctx context.Context, b *telego.Bot, message *t
 			Text:        text,
 			ReplyMarkup: keyboard,
 		}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 		h.storeSearchState(msgResult.MessageID, state)
 		return
 	}
@@ -341,11 +306,7 @@ func (h *SearchHandler) runSearch(ctx context.Context, b *telego.Bot, message *t
 		ReplyMarkup:        keyboard,
 		LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: disablePreview},
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.EditMessageText(ctx, params)
-	}
+	_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 	state := &searchState{
 		keyword:          keyword,
 		platform:         platformName,
@@ -411,11 +372,7 @@ func (h *SearchCallbackHandler) Handle(ctx context.Context, b *telego.Bot, updat
 	}
 	if action == "close" {
 		deleteParams := &telego.DeleteMessageParams{ChatID: telego.ChatID{ID: msg.Chat.ID}, MessageID: msg.MessageID}
-		if h.RateLimiter != nil {
-			_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
-		} else {
-			_ = b.DeleteMessage(ctx, deleteParams)
-		}
+		_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
 		_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID})
 		return
 	}
@@ -521,22 +478,14 @@ func (h *SearchCallbackHandler) Handle(ctx context.Context, b *telego.Bot, updat
 		tracks, err = plat.Search(searchCtx, state.keyword, requestLimit)
 		if err != nil {
 			params := &telego.EditMessageTextParams{ChatID: telego.ChatID{ID: msg.Chat.ID}, MessageID: msg.MessageID, Text: tr(ctx, "srch_search_failed_retry")}
-			if h.RateLimiter != nil {
-				_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-			} else {
-				_, _ = b.EditMessageText(ctx, params)
-			}
+			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 			return
 		}
 		if len(tracks) == 0 {
 			state.setUnavailable(state.platform, true)
 			text, keyboard := h.Search.buildNoResultsPage(ctx, state, messageID)
 			params := &telego.EditMessageTextParams{ChatID: telego.ChatID{ID: msg.Chat.ID}, MessageID: msg.MessageID, Text: text, ReplyMarkup: keyboard}
-			if h.RateLimiter != nil {
-				_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-			} else {
-				_, _ = b.EditMessageText(ctx, params)
-			}
+			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 			h.Search.storeSearchState(messageID, state)
 			return
 		}
@@ -560,11 +509,7 @@ func (h *SearchCallbackHandler) Handle(ctx context.Context, b *telego.Bot, updat
 		ReplyMarkup:        keyboard,
 		LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: disablePreview},
 	}
-	if h.RateLimiter != nil {
-		_, err = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, err = b.EditMessageText(ctx, params)
-	}
+	_, err = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 	if err != nil {
 		return
 	}

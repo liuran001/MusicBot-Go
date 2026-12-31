@@ -94,11 +94,7 @@ func (h *PlaylistHandler) TryHandle(ctx context.Context, b *telego.Bot, update *
 	}
 	var msgResult *telego.Message
 	var err error
-	if h.RateLimiter != nil {
-		msgResult, err = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, sendParams)
-	} else {
-		msgResult, err = b.SendMessage(ctx, sendParams)
-	}
+	msgResult, err = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, sendParams)
 	if err != nil {
 		return true
 	}
@@ -264,11 +260,7 @@ func (h *PlaylistCallbackHandler) Handle(ctx context.Context, b *telego.Bot, upd
 	collectionLabel := collectionTypeLabel(ctx, collectionType)
 	if action == "close" {
 		deleteParams := &telego.DeleteMessageParams{ChatID: telego.ChatID{ID: msg.Chat.ID}, MessageID: msg.MessageID}
-		if h.RateLimiter != nil {
-			_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
-		} else {
-			_ = b.DeleteMessage(ctx, deleteParams)
-		}
+		_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
 		_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID})
 		return
 	}
@@ -334,11 +326,7 @@ func (h *PlaylistCallbackHandler) Handle(ctx context.Context, b *telego.Bot, upd
 		ReplyMarkup:        keyboard,
 		LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true},
 	}
-	if h.RateLimiter != nil {
-		_, err = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, err = b.EditMessageText(ctx, params)
-	}
+	_, err = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 	if err != nil {
 		return
 	}
@@ -785,11 +773,7 @@ func (h *PlaylistHandler) editPlaylistMessage(ctx context.Context, b *telego.Bot
 		ReplyMarkup:        keyboard,
 		LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true},
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.EditMessageText(ctx, params)
-	}
+	_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 }
 
 func (h *PlaylistHandler) storePlaylistState(messageID int, state *playlistState) {

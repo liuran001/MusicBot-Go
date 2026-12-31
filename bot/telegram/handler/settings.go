@@ -39,11 +39,7 @@ func (h *SettingsHandler) Handle(ctx context.Context, b *telego.Bot, update *tel
 				ChatID: telego.ChatID{ID: message.Chat.ID},
 				Text:   "❌ " + tr(ctx, "set_admin_only"),
 			}
-			if h.RateLimiter != nil {
-				_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-			} else {
-				_, _ = b.SendMessage(ctx, params)
-			}
+			_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
 			return
 		}
 		groupSettings, err = h.Repo.GetGroupSettings(ctx, message.Chat.ID)
@@ -55,11 +51,7 @@ func (h *SettingsHandler) Handle(ctx context.Context, b *telego.Bot, update *tel
 			ChatID: telego.ChatID{ID: message.Chat.ID},
 			Text:   "❌ " + tr(ctx, "set_err_load_retry"),
 		}
-		if h.RateLimiter != nil {
-			_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.SendMessage(ctx, params)
-		}
+		_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
 		return
 	}
 
@@ -74,11 +66,7 @@ func (h *SettingsHandler) Handle(ctx context.Context, b *telego.Bot, update *tel
 		Text:        text,
 		ReplyMarkup: keyboard,
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.SendMessage(ctx, params)
-	}
+	_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
 }
 
 func (h *SettingsHandler) buildSettingsText(ctx context.Context, chatType string, settings *botpkg.UserSettings, groupSettings *botpkg.GroupSettings, platforms []string) string {
@@ -650,11 +638,7 @@ func (h *SettingsCallbackHandler) handleLyricMenuNavigation(ctx context.Context,
 		Text:        text,
 		ReplyMarkup: keyboard,
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.EditMessageText(ctx, params)
-	}
+	_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 }
 
 func (h *SettingsCallbackHandler) Handle(ctx context.Context, b *telego.Bot, update *telego.Update) {
@@ -678,11 +662,7 @@ func (h *SettingsCallbackHandler) Handle(ctx context.Context, b *telego.Bot, upd
 	if args[1] == "close" {
 		_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID})
 		deleteParams := &telego.DeleteMessageParams{ChatID: telego.ChatID{ID: msg.Chat.ID}, MessageID: msg.MessageID}
-		if h.RateLimiter != nil {
-			_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
-		} else {
-			_ = b.DeleteMessage(ctx, deleteParams)
-		}
+		_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
 		return
 	}
 
@@ -1012,11 +992,7 @@ func (h *SettingsCallbackHandler) Handle(ctx context.Context, b *telego.Bot, upd
 				Text:        text,
 				ReplyMarkup: keyboard,
 			}
-			if h.RateLimiter != nil {
-				_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-			} else {
-				_, _ = b.EditMessageText(ctx, params)
-			}
+			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 		}
 	} else {
 		_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{

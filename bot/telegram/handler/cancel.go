@@ -46,14 +46,5 @@ func (h *CancelHandler) Handle(ctx context.Context, b *telego.Bot, update *teleg
 }
 
 func (h *CancelHandler) reply(ctx context.Context, b *telego.Bot, message *telego.Message, text string) {
-	params := &telego.SendMessageParams{
-		ChatID:          telego.ChatID{ID: message.Chat.ID},
-		Text:            text,
-		ReplyParameters: &telego.ReplyParameters{MessageID: message.MessageID},
-	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-		return
-	}
-	_, _ = b.SendMessage(ctx, params)
+	replyText(ctx, h.RateLimiter, b, message, text)
 }

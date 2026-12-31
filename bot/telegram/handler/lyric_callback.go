@@ -562,11 +562,7 @@ func (h *LyricCallbackHandler) replaceKeyboard(ctx context.Context, b *telego.Bo
 		MessageID:   messageID,
 		ReplyMarkup: keyboard,
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.EditMessageReplyMarkupWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.EditMessageReplyMarkup(ctx, params)
-	}
+	_, _ = telegram.EditMessageReplyMarkupWithRetry(ctx, h.RateLimiter, b, params)
 }
 
 // newLyricHandler builds a LyricHandler carrying the same platform/rate-limit/
@@ -591,11 +587,7 @@ func (h *LyricCallbackHandler) replaceInlineKeyboard(ctx context.Context, b *tel
 		InlineMessageID: inlineMessageID,
 		ReplyMarkup:     keyboard,
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.EditMessageReplyMarkupWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.EditMessageReplyMarkup(ctx, params)
-	}
+	_, _ = telegram.EditMessageReplyMarkupWithRetry(ctx, h.RateLimiter, b, params)
 }
 
 // editInlineError replaces an inline message with a plain-text error. Inline
@@ -754,9 +746,5 @@ func (h *LyricCallbackHandler) sendError(ctx context.Context, b *telego.Bot, cha
 		Text:            text,
 		ReplyParameters: &telego.ReplyParameters{MessageID: replyToID},
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.SendMessage(ctx, params)
-	}
+	_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
 }

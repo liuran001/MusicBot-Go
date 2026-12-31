@@ -196,11 +196,7 @@ func (h *RecognizeHandler) Handle(ctx context.Context, b *telego.Bot, update *te
 			Text:            result.URL,
 			ReplyParameters: &telego.ReplyParameters{MessageID: replyID},
 		}
-		if h.RateLimiter != nil {
-			_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.SendMessage(ctx, params)
-		}
+		_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
 	}
 
 	if h.Music != nil {

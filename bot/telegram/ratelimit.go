@@ -454,19 +454,19 @@ func sendWithRetry[P any](ctx context.Context, rl *RateLimiter, name string, cha
 }
 
 func SendMessageWithRetry(ctx context.Context, rl *RateLimiter, b *telego.Bot, params *telego.SendMessageParams) (*telego.Message, error) {
-	maybeApplyAprilFoolsTextPrankToSendMessage(b.Username(), params)
+	maybeApplyAprilFoolsTextPrankToSendMessage(b.Username, params)
 	return sendWithRetry(ctx, rl, "SendMessage", params.ChatID, 0, params, b.SendMessage)
 }
 
 func EditMessageTextWithRetry(ctx context.Context, rl *RateLimiter, b *telego.Bot, params *telego.EditMessageTextParams) (*telego.Message, error) {
-	maybeApplyAprilFoolsTextPrankWithMarkup(b.Username(), &params.Text, &params.ParseMode, &params.ReplyMarkup)
+	maybeApplyAprilFoolsTextPrankWithMarkup(b.Username, &params.Text, &params.ParseMode, &params.ReplyMarkup)
 	return sendWithRetry(ctx, rl, "EditMessageText", params.ChatID, params.MessageID, params, b.EditMessageText)
 }
 
 // EditMessageTextBestEffort edits message text with rate-limit wait but drops 429 retries.
 // Suitable for high-frequency progress updates where stale updates can be skipped.
 func EditMessageTextBestEffort(ctx context.Context, rl *RateLimiter, b *telego.Bot, params *telego.EditMessageTextParams) (*telego.Message, error) {
-	maybeApplyAprilFoolsTextPrankWithMarkup(b.Username(), &params.Text, &params.ParseMode, &params.ReplyMarkup)
+	maybeApplyAprilFoolsTextPrankWithMarkup(b.Username, &params.Text, &params.ParseMode, &params.ReplyMarkup)
 
 	chatID := extractChatID(params.ChatID)
 	if rl != nil {
@@ -493,7 +493,7 @@ func EditMessageReplyMarkupWithRetry(ctx context.Context, rl *RateLimiter, b *te
 }
 
 func EditMessageCaptionWithBestEffort(ctx context.Context, rl *RateLimiter, b *telego.Bot, params *telego.EditMessageCaptionParams) (*telego.Message, error) {
-	maybeApplyAprilFoolsTextPrankWithMarkup(b.Username(), &params.Caption, &params.ParseMode, &params.ReplyMarkup)
+	maybeApplyAprilFoolsTextPrankWithMarkup(b.Username, &params.Caption, &params.ParseMode, &params.ReplyMarkup)
 
 	chatID := extractChatID(params.ChatID)
 	if rl != nil {

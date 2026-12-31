@@ -94,11 +94,7 @@ func (h *CommentButtonsHandler) Handle(ctx context.Context, b *telego.Bot, updat
 		ReplyMarkup:     keyboard,
 	}
 	var err error
-	if h.RateLimiter != nil {
-		_, err = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, err = b.SendMessage(ctx, params)
-	}
+	_, err = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
 	if err != nil && h.Logger != nil {
 		h.Logger.Warn("failed to repost comment buttons", "chat_id", chatID, "error", err)
 	}

@@ -100,28 +100,16 @@ func runInlineMediaFlow(ctx context.Context, b *telego.Bot, deps inlineMediaFlow
 			}
 			params := &telego.EditMessageTextParams{InlineMessageID: inlineMessageID, Text: text, ReplyMarkup: markup}
 			if markup != nil {
-				if rl != nil {
-					_, _ = telegram.EditMessageTextWithRetry(ctx, rl, b, params)
-				} else {
-					_, _ = b.EditMessageText(ctx, params)
-				}
+				_, _ = telegram.EditMessageTextWithRetry(ctx, rl, b, params)
 				lastInlineText = text
 				return
 			}
-			if rl != nil {
-				_, _ = telegram.EditMessageTextBestEffort(ctx, rl, b, params)
-			} else {
-				_, _ = b.EditMessageText(ctx, params)
-			}
+			_, _ = telegram.EditMessageTextBestEffort(ctx, rl, b, params)
 			lastInlineText = text
 		}
 		clearInlineReplyMarkup := func() {
 			params := &telego.EditMessageReplyMarkupParams{InlineMessageID: inlineMessageID}
-			if rl != nil {
-				_, _ = telegram.EditMessageReplyMarkupWithRetry(ctx, rl, b, params)
-			} else {
-				_, _ = b.EditMessageReplyMarkup(ctx, params)
-			}
+			_, _ = telegram.EditMessageReplyMarkupWithRetry(ctx, rl, b, params)
 		}
 		retryMarkup := buildInlineSendKeyboard(ctx, platformName, trackID, qualityOverride, userID)
 		editInlineMedia := func(songInfo *botpkg.SongInfo) (bool, error) {
@@ -162,11 +150,7 @@ func runInlineMediaFlow(ctx context.Context, b *telego.Bot, deps inlineMediaFlow
 				ReplyMarkup:     replyMarkup,
 			}
 			var err error
-			if rl != nil {
-				_, err = telegram.EditMessageMediaWithRetry(ctx, rl, b, params)
-			} else {
-				_, err = b.EditMessageMedia(ctx, params)
-			}
+			_, err = telegram.EditMessageMediaWithRetry(ctx, rl, b, params)
 			if err != nil && telegram.IsMessageNotModified(err) {
 				return false, nil
 			}
@@ -234,9 +218,5 @@ func editInlineDownloadRejected(ctx context.Context, b *telego.Bot, rateLimiter 
 		Text:            buildMusicInfoText(ctx, "", "", "", userVisibleDownloadError(ctx, errDownloadQueueOverloaded)),
 		ReplyMarkup:     buildInlineSendKeyboard(ctx, platformName, trackID, qualityOverride, userID),
 	}
-	if rateLimiter != nil {
-		_, _ = telegram.EditMessageTextWithRetry(ctx, rateLimiter, b, params)
-		return
-	}
-	_, _ = b.EditMessageText(ctx, params)
+	_, _ = telegram.EditMessageTextWithRetry(ctx, rateLimiter, b, params)
 }

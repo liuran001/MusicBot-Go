@@ -93,14 +93,8 @@ func (h *ArtistHandler) TryHandle(ctx context.Context, b *telego.Bot, update *te
 			URL:        strings.TrimSpace(artist.AvatarURL),
 		},
 	}
-	if h.RateLimiter != nil {
-		if _, err := telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params); err != nil && h.Logger != nil {
-			h.Logger.Warn("failed to send artist message", "chatID", message.Chat.ID, "error", err)
-		}
-	} else {
-		if _, err := b.SendMessage(ctx, params); err != nil && h.Logger != nil {
-			h.Logger.Warn("failed to send artist message", "chatID", message.Chat.ID, "error", err)
-		}
+	if _, err := telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params); err != nil && h.Logger != nil {
+		h.Logger.Warn("failed to send artist message", "chatID", message.Chat.ID, "error", err)
 	}
 	return true
 }

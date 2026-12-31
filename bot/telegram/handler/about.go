@@ -47,11 +47,7 @@ func (h *AboutHandler) Handle(ctx context.Context, b *telego.Bot, update *telego
 		ParseMode:       telego.ModeMarkdownV2,
 		ReplyParameters: &telego.ReplyParameters{MessageID: update.Message.MessageID},
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.SendMessage(ctx, params)
-	}
+	_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
 }
 
 func formatVersionLink(binVersion, commitSHA string) string {

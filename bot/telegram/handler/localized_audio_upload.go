@@ -51,11 +51,7 @@ func (h *MusicHandler) uploadInlineAudio(ctx context.Context, b *telego.Bot, son
 		}
 	}
 	var uploaded *telego.Message
-	if h.RateLimiter != nil {
-		uploaded, err = telegram.SendAudioWithRetry(ctx, h.RateLimiter, uploadBot, params)
-	} else {
-		uploaded, err = uploadBot.SendAudio(ctx, params)
-	}
+	uploaded, err = telegram.SendAudioWithRetry(ctx, h.RateLimiter, uploadBot, params)
 	if err != nil || uploaded == nil || uploaded.Audio == nil || strings.TrimSpace(uploaded.Audio.FileID) == "" {
 		if err == nil {
 			err = errors.New("upload failed")

@@ -44,16 +44,7 @@ func (h *LyricHandler) Handle(ctx context.Context, b *telego.Bot, update *telego
 
 	args := commandArguments(message.Text)
 	if args == "" && message.ReplyToMessage == nil {
-		params := &telego.SendMessageParams{
-			ChatID:          telego.ChatID{ID: message.Chat.ID},
-			Text:            tr(ctx, "input_lyric_content"),
-			ReplyParameters: &telego.ReplyParameters{MessageID: message.MessageID},
-		}
-		if h.RateLimiter != nil {
-			_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.SendMessage(ctx, params)
-		}
+		replyText(ctx, h.RateLimiter, b, message, tr(ctx, "input_lyric_content"))
 		return
 	}
 
@@ -77,22 +68,14 @@ func (h *LyricHandler) Handle(ctx context.Context, b *telego.Bot, update *telego
 	}
 	var msgResult *telego.Message
 	var err error
-	if h.RateLimiter != nil {
-		msgResult, err = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, sendParams)
-	} else {
-		msgResult, err = b.SendMessage(ctx, sendParams)
-	}
+	msgResult, err = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, sendParams)
 	if err != nil {
 		return
 	}
 
 	if h.PlatformManager == nil {
 		params := &telego.EditMessageTextParams{ChatID: telego.ChatID{ID: msgResult.Chat.ID}, MessageID: msgResult.MessageID, Text: tr(ctx, "get_lrc_failed")}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 		return
 	}
 
@@ -103,11 +86,7 @@ func (h *LyricHandler) Handle(ctx context.Context, b *telego.Bot, update *telego
 			// Delegate to SearchHandler with "lyric" action so the user gets
 			// a full result list; the "fetching" message is no longer needed.
 			deleteParams := &telego.DeleteMessageParams{ChatID: telego.ChatID{ID: msgResult.Chat.ID}, MessageID: msgResult.MessageID}
-			if h.RateLimiter != nil {
-				_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
-			} else {
-				_ = b.DeleteMessage(ctx, deleteParams)
-			}
+			_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
 			h.SearchHandler.runSearch(ctx, b, message, args, "lyric")
 			return
 		}
@@ -116,32 +95,20 @@ func (h *LyricHandler) Handle(ctx context.Context, b *telego.Bot, update *telego
 	}
 	if !found {
 		params := &telego.EditMessageTextParams{ChatID: telego.ChatID{ID: msgResult.Chat.ID}, MessageID: msgResult.MessageID, Text: tr(ctx, "no_results")}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 		return
 	}
 
 	plat := h.PlatformManager.Get(platformName)
 	if plat == nil {
 		params := &telego.EditMessageTextParams{ChatID: telego.ChatID{ID: msgResult.Chat.ID}, MessageID: msgResult.MessageID, Text: tr(ctx, "get_lrc_failed")}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 		return
 	}
 
 	if !plat.SupportsLyrics() {
 		params := &telego.EditMessageTextParams{ChatID: telego.ChatID{ID: msgResult.Chat.ID}, MessageID: msgResult.MessageID, Text: tr(ctx, "guest_platform_no_lyrics")}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 		return
 	}
 
@@ -149,11 +116,7 @@ func (h *LyricHandler) Handle(ctx context.Context, b *telego.Bot, update *telego
 	if err != nil {
 		errText := h.formatLyricsError(ctx, err)
 		params := &telego.EditMessageTextParams{ChatID: telego.ChatID{ID: msgResult.Chat.ID}, MessageID: msgResult.MessageID, Text: errText}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 		return
 	}
 
@@ -161,11 +124,7 @@ func (h *LyricHandler) Handle(ctx context.Context, b *telego.Bot, update *telego
 
 	// Delete the "fetching" status message before sending the document.
 	deleteParams := &telego.DeleteMessageParams{ChatID: telego.ChatID{ID: msgResult.Chat.ID}, MessageID: msgResult.MessageID}
-	if h.RateLimiter != nil {
-		_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
-	} else {
-		_ = b.DeleteMessage(ctx, deleteParams)
-	}
+	_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
 
 	requesterID := int64(0)
 	if message.From != nil {
@@ -587,20 +546,12 @@ func (h *LyricHandler) sendLyricDocumentState(ctx context.Context, b *telego.Bot
 	}
 
 	var sendErr error
-	if h.RateLimiter != nil {
-		_, sendErr = telegram.SendDocumentWithRetry(ctx, h.RateLimiter, b, docParams)
-	} else {
-		_, sendErr = b.SendDocument(ctx, docParams)
-	}
+	_, sendErr = telegram.SendDocumentWithRetry(ctx, h.RateLimiter, b, docParams)
 
 	if sendErr != nil && doc.caption != "" {
 		docParams.Caption = ""
 		docParams.ParseMode = ""
-		if h.RateLimiter != nil {
-			_, _ = telegram.SendDocumentWithRetry(ctx, h.RateLimiter, b, docParams)
-		} else {
-			_, _ = b.SendDocument(ctx, docParams)
-		}
+		_, _ = telegram.SendDocumentWithRetry(ctx, h.RateLimiter, b, docParams)
 	}
 }
 
@@ -640,11 +591,7 @@ func (h *LyricHandler) editLyricDocumentState(ctx context.Context, b *telego.Bot
 	}
 
 	var editErr error
-	if h.RateLimiter != nil {
-		_, editErr = telegram.EditMessageMediaWithRetry(ctx, h.RateLimiter, b, editParams)
-	} else {
-		_, editErr = b.EditMessageMedia(ctx, editParams)
-	}
+	_, editErr = telegram.EditMessageMediaWithRetry(ctx, h.RateLimiter, b, editParams)
 	if editErr == nil || telegram.IsMessageNotModified(editErr) {
 		return
 	}
@@ -652,11 +599,7 @@ func (h *LyricHandler) editLyricDocumentState(ctx context.Context, b *telego.Bot
 	// In-place edit failed — delete the old document and resend a new one so the
 	// user still gets the requested format.
 	deleteParams := &telego.DeleteMessageParams{ChatID: telego.ChatID{ID: chatID}, MessageID: messageID}
-	if h.RateLimiter != nil {
-		_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
-	} else {
-		_ = b.DeleteMessage(ctx, deleteParams)
-	}
+	_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
 	h.sendLyricDocumentState(ctx, b, chatID, fallbackReplyToID, lyrics, baseName, platformName, trackID, state, requesterID)
 }
 
@@ -696,11 +639,7 @@ func (h *LyricHandler) uploadLyricDocumentForInline(ctx context.Context, b *tele
 		params.ParseMode = telego.ModeHTML
 	}
 	var uploaded *telego.Message
-	if h.RateLimiter != nil {
-		uploaded, err = telegram.SendDocumentWithRetry(ctx, h.RateLimiter, uploadBot, params)
-	} else {
-		uploaded, err = uploadBot.SendDocument(ctx, params)
-	}
+	uploaded, err = telegram.SendDocumentWithRetry(ctx, h.RateLimiter, uploadBot, params)
 	if err != nil || uploaded == nil || uploaded.Document == nil || strings.TrimSpace(uploaded.Document.FileID) == "" {
 		return "", "", nil, false
 	}
@@ -743,11 +682,7 @@ func (h *LyricHandler) editLyricDocumentInlineState(ctx context.Context, b *tele
 		ReplyMarkup:     keyboard,
 	}
 	var editErr error
-	if h.RateLimiter != nil {
-		_, editErr = telegram.EditMessageMediaWithRetry(ctx, h.RateLimiter, b, editParams)
-	} else {
-		_, editErr = b.EditMessageMedia(ctx, editParams)
-	}
+	_, editErr = telegram.EditMessageMediaWithRetry(ctx, h.RateLimiter, b, editParams)
 	if editErr == nil || telegram.IsMessageNotModified(editErr) {
 		return
 	}
@@ -783,11 +718,7 @@ func (h *LyricHandler) editInlineLyricError(ctx context.Context, b *telego.Bot, 
 		Text:               text,
 		LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true},
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		return
-	}
-	_, _ = b.EditMessageText(ctx, params)
+	_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 }
 
 // lyricFormatDefaultTranslation reports the default translation-merge state for
@@ -806,11 +737,7 @@ func (h *LyricHandler) sendLyricFallbackError(ctx context.Context, b *telego.Bot
 		Text:            tr(ctx, "get_lrc_failed"),
 		ReplyParameters: &telego.ReplyParameters{MessageID: replyToMessageID},
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, sendFallback)
-	} else {
-		_, _ = b.SendMessage(ctx, sendFallback)
-	}
+	_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, sendFallback)
 }
 
 // lyricPayloadFrom builds a lyric.Payload from a platform.Lyrics, deriving a

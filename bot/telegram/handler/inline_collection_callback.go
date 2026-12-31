@@ -105,11 +105,7 @@ func (h *InlineCollectionCallbackHandler) Handle(ctx context.Context, b *telego.
 			LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true},
 		}
 		var editErr error
-		if h.RateLimiter != nil {
-			_, editErr = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, editErr = b.EditMessageText(ctx, params)
-		}
+		_, editErr = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 		if editErr == nil {
 			h.setLastInlineCollectionPage(query.InlineMessageID, targetPage)
 		}

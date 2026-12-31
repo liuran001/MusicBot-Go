@@ -72,16 +72,16 @@ func maybeApplyAprilFoolsTextPrank(text *string, parseMode *string) bool {
 	return true
 }
 
-func maybeApplyAprilFoolsTextPrankWithMarkup(botUsername string, text *string, parseMode *string, replyMarkup **telego.InlineKeyboardMarkup) {
+func maybeApplyAprilFoolsTextPrankWithMarkup(botUsername func() string, text *string, parseMode *string, replyMarkup **telego.InlineKeyboardMarkup) {
 	if !maybeApplyAprilFoolsTextPrank(text, parseMode) {
 		return
 	}
 	if replyMarkup != nil {
-		*replyMarkup = buildAprilFoolsFeedbackMarkup(botUsername, *replyMarkup)
+		*replyMarkup = buildAprilFoolsFeedbackMarkup(botUsername(), *replyMarkup)
 	}
 }
 
-func maybeApplyAprilFoolsTextPrankToSendMessage(botUsername string, params *telego.SendMessageParams) {
+func maybeApplyAprilFoolsTextPrankToSendMessage(botUsername func() string, params *telego.SendMessageParams) {
 	if params == nil {
 		return
 	}
@@ -92,5 +92,5 @@ func maybeApplyAprilFoolsTextPrankToSendMessage(botUsername string, params *tele
 	if markup, ok := params.ReplyMarkup.(*telego.InlineKeyboardMarkup); ok {
 		existing = markup
 	}
-	params.ReplyMarkup = buildAprilFoolsFeedbackMarkup(botUsername, existing)
+	params.ReplyMarkup = buildAprilFoolsFeedbackMarkup(botUsername(), existing)
 }

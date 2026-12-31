@@ -28,10 +28,6 @@ pl_track_count = "曲目数"
 pl_description = "简介"
 
 # --- episode (multi-part) picker ---
-pl_prev_page_arrow = "⬅️ 上一页"
-pl_next_page_arrow = "➡️ 下一页"
-pl_home_arrow = "🏠 回到主页"
-pl_last_page_arrow = "⏭️ 最后一页"
 pl_back_to_search = "↩️ 返回搜索结果"
 pl_episode_close = "❌ 关闭"
 pl_title = "标题"

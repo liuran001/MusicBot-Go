@@ -27,10 +27,6 @@ pl_track_count = "Треки"
 pl_description = "Описание"
 
 # --- выбор эпизода (многочастный) ---
-pl_prev_page_arrow = "⬅️ Назад"
-pl_next_page_arrow = "➡️ Далее"
-pl_home_arrow = "🏠 В начало"
-pl_last_page_arrow = "⏭️ Последняя страница"
 pl_back_to_search = "↩️ Назад к результатам поиска"
 pl_episode_close = "❌ Закрыть"
 pl_title = "Название"

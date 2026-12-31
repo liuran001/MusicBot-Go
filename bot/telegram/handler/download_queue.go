@@ -107,11 +107,7 @@ func (h *DownloadQueueCommandHandler) Handle(ctx context.Context, b *telego.Bot,
 		Text:            formatDownloadQueueSnapshot(ctx, snapshot, sendStats),
 		ReplyParameters: buildReplyParams(update.Message),
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-		return
-	}
-	_, _ = b.SendMessage(ctx, params)
+	_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
 }
 
 type telegramQueueStats struct {

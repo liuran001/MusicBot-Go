@@ -114,11 +114,7 @@ func (h *AdminCommandHandler) sendText(ctx context.Context, b *telego.Bot, chatI
 		Text:            text,
 		ReplyParameters: &telego.ReplyParameters{MessageID: replyID},
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.SendMessage(ctx, params)
-	}
+	_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
 }
 
 func (h *AdminCommandHandler) sendResponse(ctx context.Context, b *telego.Bot, chatID int64, replyID int, resp *admincmd.Response) {
@@ -142,11 +138,7 @@ func (h *AdminCommandHandler) sendResponse(ctx context.Context, b *telego.Bot, c
 			params.Caption = text
 		}
 		var sent *telego.Message
-		if h.RateLimiter != nil {
-			sent, _ = telegram.SendPhotoWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			sent, _ = b.SendPhoto(ctx, params)
-		}
+		sent, _ = telegram.SendPhotoWithRetry(ctx, h.RateLimiter, b, params)
 		if resp.AfterSend != nil && sent != nil {
 			resp.AfterSend(ctx, b, sent)
 		}
@@ -155,32 +147,17 @@ func (h *AdminCommandHandler) sendResponse(ctx context.Context, b *telego.Bot, c
 	if text == "" {
 		text = tr(ctx, "adm_exec_done")
 	}
-	if h.RateLimiter != nil {
-		params := &telego.SendMessageParams{
-			ChatID:          telego.ChatID{ID: chatID},
-			Text:            text,
-			ReplyParameters: &telego.ReplyParameters{MessageID: replyID},
-		}
-		if resp.ReplyMarkup != nil {
-			params.ReplyMarkup = resp.ReplyMarkup
-		}
-		sent, _ := telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-		if resp.AfterSend != nil && sent != nil {
-			resp.AfterSend(ctx, b, sent)
-		}
-	} else {
-		params := &telego.SendMessageParams{
-			ChatID:          telego.ChatID{ID: chatID},
-			Text:            text,
-			ReplyParameters: &telego.ReplyParameters{MessageID: replyID},
-		}
-		if resp.ReplyMarkup != nil {
-			params.ReplyMarkup = resp.ReplyMarkup
-		}
-		sent, _ := b.SendMessage(ctx, params)
-		if resp.AfterSend != nil && sent != nil {
-			resp.AfterSend(ctx, b, sent)
-		}
+	params := &telego.SendMessageParams{
+		ChatID:          telego.ChatID{ID: chatID},
+		Text:            text,
+		ReplyParameters: &telego.ReplyParameters{MessageID: replyID},
+	}
+	if resp.ReplyMarkup != nil {
+		params.ReplyMarkup = resp.ReplyMarkup
+	}
+	sent, _ := telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
+	if resp.AfterSend != nil && sent != nil {
+		resp.AfterSend(ctx, b, sent)
 	}
 }
 

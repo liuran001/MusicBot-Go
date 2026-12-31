@@ -122,11 +122,7 @@ func (h *SettingsCallbackHandler) handleLanguageMenuNavigation(ctx context.Conte
 		Text:        text,
 		ReplyMarkup: keyboard,
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.EditMessageText(ctx, params)
-	}
+	_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 }
 
 // applyLanguageSelection persists a language pick ("auto" or a supported code)
@@ -208,9 +204,5 @@ func (h *SettingsCallbackHandler) applyLanguageSelection(ctx context.Context, b 
 		Text:        text,
 		ReplyMarkup: keyboard,
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.EditMessageText(ctx, params)
-	}
+	_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 }

@@ -122,11 +122,7 @@ func (h *StatusHandler) Handle(ctx context.Context, b *telego.Bot, update *teleg
 		ParseMode:       parseMode,
 		ReplyParameters: &telego.ReplyParameters{MessageID: message.MessageID},
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.SendMessage(ctx, params)
-	}
+	_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
 }
 
 func (h *StatusHandler) buildAccountStatusSection(ctx context.Context, detailed bool) string {

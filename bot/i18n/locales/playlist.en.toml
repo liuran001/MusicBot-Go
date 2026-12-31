@@ -27,10 +27,6 @@ pl_track_count = "Tracks"
 pl_description = "Description"
 
 # --- episode (multi-part) picker ---
-pl_prev_page_arrow = "⬅️ Previous"
-pl_next_page_arrow = "➡️ Next"
-pl_home_arrow = "🏠 Home"
-pl_last_page_arrow = "⏭️ Last page"
 pl_back_to_search = "↩️ Back to search results"
 pl_episode_close = "❌ Close"
 pl_title = "Title"

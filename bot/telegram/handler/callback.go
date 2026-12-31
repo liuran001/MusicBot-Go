@@ -11,6 +11,7 @@ import (
 	botpkg "github.com/liuran001/MusicBot-Go/bot"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
 	"github.com/liuran001/MusicBot-Go/bot/telegram"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	"github.com/mymmrac/telego"
 )
 
@@ -132,11 +133,7 @@ func (h *CallbackMusicHandler) Handle(ctx context.Context, b *telego.Bot, update
 		_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID, Text: tr(ctx, "callback_success")})
 		if h.shouldAutoDeleteListMessage(ctx, msg, query.From.ID, nil, nil) {
 			deleteParams := &telego.DeleteMessageParams{ChatID: telego.ChatID{ID: msg.Chat.ID}, MessageID: msg.MessageID}
-			if h.RateLimiter != nil {
-				_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
-			} else {
-				_ = b.DeleteMessage(ctx, deleteParams)
-			}
+			_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
 		}
 		return
 	}
@@ -165,11 +162,7 @@ func (h *CallbackMusicHandler) Handle(ctx context.Context, b *telego.Bot, update
 	_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID, Text: tr(ctx, "callback_success")})
 	if autoDelete {
 		deleteParams := &telego.DeleteMessageParams{ChatID: telego.ChatID{ID: msg.Chat.ID}, MessageID: msg.MessageID}
-		if h.RateLimiter != nil {
-			_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
-		} else {
-			_ = b.DeleteMessage(ctx, deleteParams)
-		}
+		_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
 	}
 }
 
@@ -225,7 +218,7 @@ func (h *CallbackMusicHandler) handleInlineCallback(ctx context.Context, b *tele
 			_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID, Text: tr(ctx, "cb_denied"), ShowAlert: true})
 			return
 		}
-		platformName, trackID, qualityValue, ok := h.resolveInlineRandomTrack(ctx)
+		platformName, trackID, qualityValue, ok := h.Music.randomCachedTrack(ctx)
 		if !ok {
 			_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID, Text: tr(ctx, "cb_no_random"), ShowAlert: true})
 			return
@@ -319,11 +312,7 @@ func (h *CallbackMusicHandler) tryPresentInlineEpisodePicker(ctx context.Context
 		return false
 	}
 	params := &telego.EditMessageTextParams{InlineMessageID: query.InlineMessageID, Text: text, ReplyMarkup: keyboard}
-	if h.RateLimiter != nil {
-		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.EditMessageText(ctx, params)
-	}
+	_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 	_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID, Text: tr(ctx, "cb_select_episode")})
 	return true
 }
@@ -358,11 +347,7 @@ func (h *CallbackMusicHandler) tryPresentEpisodePicker(ctx context.Context, b *t
 		LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true},
 		ReplyMarkup:        keyboard,
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.EditMessageText(ctx, params)
-	}
+	_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 	return true
 }
 
@@ -436,36 +421,9 @@ func buildEpisodePickerPage(ctx context.Context, platformName, trackID, qualityV
 		rows = append(rows, currentRow)
 	}
 
-	if totalPages > 1 {
-		nav := make([]telego.InlineKeyboardButton, 0, 2)
-		if page > 1 {
-			if cb := buildEpisodeNavCallbackData(platformName, trackID, qualityValue, requesterID, page-1); cb != "" {
-				nav = append(nav, telego.InlineKeyboardButton{Text: tr(ctx, "pl_prev_page_arrow"), CallbackData: cb})
-			}
-		}
-		if page < totalPages {
-			if cb := buildEpisodeNavCallbackData(platformName, trackID, qualityValue, requesterID, page+1); cb != "" {
-				nav = append(nav, telego.InlineKeyboardButton{Text: tr(ctx, "pl_next_page_arrow"), CallbackData: cb})
-			}
-		}
-		if len(nav) > 0 {
-			rows = append(rows, nav)
-		}
-		extraRow := make([]telego.InlineKeyboardButton, 0, 2)
-		if page > 1 {
-			if cb := buildEpisodeNavCallbackData(platformName, trackID, qualityValue, requesterID, 1); cb != "" {
-				extraRow = append(extraRow, telego.InlineKeyboardButton{Text: tr(ctx, "pl_home_arrow"), CallbackData: cb})
-			}
-		}
-		if page < totalPages {
-			if cb := buildEpisodeNavCallbackData(platformName, trackID, qualityValue, requesterID, totalPages); cb != "" {
-				extraRow = append(extraRow, telego.InlineKeyboardButton{Text: tr(ctx, "pl_last_page_arrow"), CallbackData: cb})
-			}
-		}
-		if len(extraRow) > 0 {
-			rows = append(rows, extraRow)
-		}
-	}
+	rows = append(rows, pageButtonRows(ctx, page, totalPages, func(page int) string {
+		return buildEpisodeNavCallbackData(platformName, trackID, qualityValue, requesterID, page)
+	})...)
 
 	if len(rows) == 0 {
 		return "", nil
@@ -623,11 +581,7 @@ func (h *CallbackMusicHandler) handleEpisodeCallback(ctx context.Context, b *tel
 	case "c":
 		_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID, Text: tr(ctx, "callback_success")})
 		deleteParams := &telego.DeleteMessageParams{ChatID: telego.ChatID{ID: msg.Chat.ID}, MessageID: msg.MessageID}
-		if h.RateLimiter != nil {
-			_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
-		} else {
-			_ = b.DeleteMessage(ctx, deleteParams)
-		}
+		_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
 		return
 	case "s", "n":
 		episodes, err := h.fetchEpisodes(ctx, query.From.ID, msg.Chat.ID, platformName, trackID)
@@ -642,11 +596,7 @@ func (h *CallbackMusicHandler) handleEpisodeCallback(ctx context.Context, b *tel
 			return
 		}
 		params := &telego.EditMessageTextParams{ChatID: telego.ChatID{ID: msg.Chat.ID}, MessageID: msg.MessageID, Text: text, ParseMode: telego.ModeMarkdownV2, LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true}, ReplyMarkup: keyboard}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 		_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID, Text: tr(ctx, "callback_success")})
 	case "p":
 		msgToUse := msg
@@ -662,11 +612,7 @@ func (h *CallbackMusicHandler) handleEpisodeCallback(ctx context.Context, b *tel
 		h.Music.dispatch(withDisableFallback(withForceNonSilent(ctx)), b, msgToUse, platformName, selectedTrackID, qualityValue)
 		if autoDelete {
 			deleteParams := &telego.DeleteMessageParams{ChatID: telego.ChatID{ID: msg.Chat.ID}, MessageID: msg.MessageID}
-			if h.RateLimiter != nil {
-				_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
-			} else {
-				_ = b.DeleteMessage(ctx, deleteParams)
-			}
+			_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, deleteParams)
 		}
 	default:
 		_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID, Text: tr(ctx, "cb_bad_params"), ShowAlert: true})
@@ -696,11 +642,7 @@ func (h *CallbackMusicHandler) handleInlineEpisodeCallback(ctx context.Context, 
 	switch strings.ToLower(strings.TrimSpace(action)) {
 	case "c":
 		params := &telego.EditMessageTextParams{InlineMessageID: query.InlineMessageID, Text: tr(ctx, "cb_episode_closed")}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 		_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID, Text: tr(ctx, "callback_success")})
 		return
 	case "s", "n":
@@ -715,11 +657,7 @@ func (h *CallbackMusicHandler) handleInlineEpisodeCallback(ctx context.Context, 
 			return
 		}
 		params := &telego.EditMessageTextParams{InlineMessageID: query.InlineMessageID, Text: text, ParseMode: telego.ModeMarkdownV2, LinkPreviewOptions: &telego.LinkPreviewOptions{IsDisabled: true}, ReplyMarkup: keyboard}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 		_ = b.AnswerCallbackQuery(ctx, &telego.AnswerCallbackQueryParams{CallbackQueryID: query.ID, Text: tr(ctx, "callback_success")})
 	case "p":
 		selectedTrackID := buildEpisodeTrackID(h.Music.PlatformManager, platformName, trackID, page, true)
@@ -789,53 +727,48 @@ func buildInlineEpisodePickerPage(ctx context.Context, platformName, trackID, qu
 	if len(currentRow) > 0 {
 		rows = append(rows, currentRow)
 	}
-	if totalPages > 1 {
-		nav := make([]telego.InlineKeyboardButton, 0, 2)
-		if page > 1 {
-			if cb := buildInlineEpisodeNavCallbackData(platformName, trackID, qualityValue, requesterID, page-1); cb != "" {
-				nav = append(nav, telego.InlineKeyboardButton{Text: tr(ctx, "cb_prev_page_arrow"), CallbackData: cb})
-			}
-		}
-		if page < totalPages {
-			if cb := buildInlineEpisodeNavCallbackData(platformName, trackID, qualityValue, requesterID, page+1); cb != "" {
-				nav = append(nav, telego.InlineKeyboardButton{Text: tr(ctx, "cb_next_page_arrow"), CallbackData: cb})
-			}
-		}
-		if len(nav) > 0 {
-			rows = append(rows, nav)
-		}
-		extraRow := make([]telego.InlineKeyboardButton, 0, 2)
-		if page > 1 {
-			if cb := buildInlineEpisodeNavCallbackData(platformName, trackID, qualityValue, requesterID, 1); cb != "" {
-				extraRow = append(extraRow, telego.InlineKeyboardButton{Text: tr(ctx, "cb_home_page"), CallbackData: cb})
-			}
-		}
-		if page < totalPages {
-			if cb := buildInlineEpisodeNavCallbackData(platformName, trackID, qualityValue, requesterID, totalPages); cb != "" {
-				extraRow = append(extraRow, telego.InlineKeyboardButton{Text: tr(ctx, "cb_last_page"), CallbackData: cb})
-			}
-		}
-		if len(extraRow) > 0 {
-			rows = append(rows, extraRow)
-		}
-	}
+	rows = append(rows, pageButtonRows(ctx, page, totalPages, func(page int) string {
+		return buildInlineEpisodeNavCallbackData(platformName, trackID, qualityValue, requesterID, page)
+	})...)
 	if len(rows) == 0 {
 		return "", nil
 	}
 	return strings.Join(textLines, "\n"), &telego.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
-func (h *CallbackMusicHandler) resolveInlineRandomTrack(ctx context.Context) (platformName, trackID, qualityValue string, ok bool) {
-	if h == nil || h.Music == nil || h.Music.Repo == nil {
+// pageButtonRows are the buttons for leafing through a list: previous and next,
+// then first and last. callbackData may return "" to leave a button out.
+func pageButtonRows(ctx context.Context, page, totalPages int, callbackData func(page int) string) [][]telego.InlineKeyboardButton {
+	var rows [][]telego.InlineKeyboardButton
+	addRow := func(backLabel string, back int, forwardLabel string, forward int) {
+		var row []telego.InlineKeyboardButton
+		add := func(shown bool, label string, target int) {
+			if !shown {
+				return
+			}
+			if data := callbackData(target); data != "" {
+				row = append(row, telego.InlineKeyboardButton{Text: tr(ctx, label), CallbackData: data})
+			}
+		}
+		add(page > 1, backLabel, back)
+		add(page < totalPages, forwardLabel, forward)
+		if len(row) > 0 {
+			rows = append(rows, row)
+		}
+	}
+	addRow("cb_prev_page_arrow", page-1, "cb_next_page_arrow", page+1)
+	addRow("cb_home_page", 1, "cb_last_page", totalPages)
+	return rows
+}
+
+// randomCachedTrack picks a song that has been sent before.
+func (h *MusicHandler) randomCachedTrack(ctx context.Context) (platformName, trackID, qualityValue string, ok bool) {
+	if h == nil || h.Repo == nil {
 		return "", "", "", false
 	}
-	info, err := h.Music.Repo.FindRandomCachedSong(ctx)
+	info, err := h.Repo.FindRandomCachedSong(ctx)
 	if err != nil || info == nil {
 		return "", "", "", false
-	}
-	platformName = strings.TrimSpace(info.Platform)
-	if platformName == "" {
-		platformName = "netease"
 	}
 	trackID = strings.TrimSpace(info.TrackID)
 	if trackID == "" && info.MusicID > 0 {
@@ -844,11 +777,7 @@ func (h *CallbackMusicHandler) resolveInlineRandomTrack(ctx context.Context) (pl
 	if trackID == "" {
 		return "", "", "", false
 	}
-	qualityValue = strings.TrimSpace(info.Quality)
-	if qualityValue == "" {
-		qualityValue = "hires"
-	}
-	return platformName, trackID, qualityValue, true
+	return util.FirstNonEmpty(info.Platform, builtinDefaultPlatform), trackID, util.FirstNonEmpty(info.Quality, builtinDefaultQuality), true
 }
 
 func (h *CallbackMusicHandler) runInlineDownloadFlow(ctx context.Context, b *telego.Bot, inlineMessageID string, userID int64, userName, platformName, trackID, qualityOverride string) {

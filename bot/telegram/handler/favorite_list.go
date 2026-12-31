@@ -293,11 +293,7 @@ func (h *FavoritesHandler) sendListMessage(ctx context.Context, b *telego.Bot, c
 	if markup != nil {
 		params.ReplyMarkup = markup
 	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.SendMessage(ctx, params)
-	}
+	_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
 }
 
 // answerGuestList answers a guest query with the favorites list as an inline
@@ -331,16 +327,7 @@ func (h *FavoritesHandler) answerCb(ctx context.Context, b *telego.Bot, callback
 }
 
 func (h *FavoritesHandler) reply(ctx context.Context, b *telego.Bot, message *telego.Message, text string) {
-	params := &telego.SendMessageParams{
-		ChatID:          telego.ChatID{ID: message.Chat.ID},
-		Text:            text,
-		ReplyParameters: &telego.ReplyParameters{MessageID: message.MessageID},
-	}
-	if h.RateLimiter != nil {
-		_, _ = telegram.SendMessageWithRetry(ctx, h.RateLimiter, b, params)
-	} else {
-		_, _ = b.SendMessage(ctx, params)
-	}
+	replyText(ctx, h.RateLimiter, b, message, text)
 }
 
 // editListMessage re-renders the list in place, branching on whether the list is
@@ -358,11 +345,7 @@ func (h *FavoritesHandler) editListMessage(ctx context.Context, b *telego.Bot, q
 			if markup != nil {
 				params.ReplyMarkup = markup
 			}
-			if h.RateLimiter != nil {
-				_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-			} else {
-				_, _ = b.EditMessageText(ctx, params)
-			}
+			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 			return
 		}
 	}
@@ -376,11 +359,7 @@ func (h *FavoritesHandler) editListMessage(ctx context.Context, b *telego.Bot, q
 		if markup != nil {
 			params.ReplyMarkup = markup
 		}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 	}
 }
 
@@ -478,21 +457,13 @@ func (h *FavoritesHandler) closeListMessage(ctx context.Context, b *telego.Bot, 
 	if query.Message != nil {
 		if msg := query.Message.Message(); msg != nil {
 			params := &telego.DeleteMessageParams{ChatID: telego.ChatID{ID: msg.Chat.ID}, MessageID: msg.MessageID}
-			if h.RateLimiter != nil {
-				_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, params)
-			} else {
-				_ = b.DeleteMessage(ctx, params)
-			}
+			_ = telegram.DeleteMessageWithRetry(ctx, h.RateLimiter, b, params)
 			return
 		}
 	}
 	if strings.TrimSpace(query.InlineMessageID) != "" {
 		params := &telego.EditMessageTextParams{InlineMessageID: query.InlineMessageID, Text: tr(ctx, "fav_closed")}
-		if h.RateLimiter != nil {
-			_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
-		} else {
-			_, _ = b.EditMessageText(ctx, params)
-		}
+		_, _ = telegram.EditMessageTextWithRetry(ctx, h.RateLimiter, b, params)
 	}
 }
 
