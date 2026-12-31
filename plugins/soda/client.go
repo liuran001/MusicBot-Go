@@ -626,134 +626,10 @@ func (c *Client) DownloadAndDecrypt(ctx context.Context, info *platform.Download
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 		return 0, err
 	}
-	urls := append([]string{info.URL}, info.CandidateURLs...)
-	var lastErr error
-	for _, rawURL := range urls {
-		written, err := c.downloadAndDecryptOnce(ctx, rawURL, info, destPath, progress)
-		if err == nil {
-			return written, nil
-		}
-		lastErr = err
-	}
-	if lastErr != nil {
-		return 0, lastErr
-	}
-	return 0, fmt.Errorf("soda: no download url available")
-}
-
-// desktopCookie returns the login for desktop requests, empty without a usable one.
-func (c *Client) desktopCookie() string { return c.liveCookie() }
-
-// desktopLoginAllowed reports why a desktop login cannot be used, if so.
-func (c *Client) desktopLoginAllowed() error { return nil }
-
-func (c *Client) FetchDownloadInfo(ctx context.Context, trackID string, quality platform.Quality) (*platform.DownloadInfo, error) {
-	trackID = strings.TrimSpace(trackID)
-	if trackID == "" {
-		return nil, platform.NewNotFoundError("soda", "track", trackID)
-	}
-	info, err := c.resolveMediaPlayer(ctx, trackID, quality)
-	if err == nil {
-		return info, nil
-	}
-	if c.logger != nil {
-		c.logger.Debug("soda: media-player unusable, fallback to H5", "track_id", trackID, "err", err)
-	}
-	return c.fetchH5DownloadInfo(ctx, trackID, quality)
-}
-
-// fetchH5DownloadInfo resolves the signed player URL of the public H5 page.
-func (c *Client) fetchH5DownloadInfo(ctx context.Context, trackID string, quality platform.Quality) (*platform.DownloadInfo, error) {
-	resp, err := c.fetchTrackWeb(ctx, trackID)
-	if err != nil {
-		return nil, err
-	}
-	trackData := resp.TrackInfo
-	if strings.TrimSpace(trackData.ID) == "" {
-		trackData = resp.Track
-	}
-	if strings.TrimSpace(trackData.ID) == "" {
-		return nil, platform.NewNotFoundError("soda", "track", trackID)
-	}
-	if mediaID, previewID := strings.TrimSpace(resp.TrackPlayer.MediaID), strings.TrimSpace(trackData.Preview.VID); mediaID != "" && previewID != "" && mediaID == previewID {
-		return nil, fmt.Errorf("%w: soda player selected the catalog preview media", platform.ErrIncompleteAudio)
-	}
-	playerInfoURL := strings.TrimSpace(resp.TrackPlayer.URLPlayerInfo)
-	if playerInfoURL == "" {
-		return nil, fmt.Errorf("soda: player info url missing")
-	}
-	playInfos, err := c.fetchPlayInfos(ctx, playerInfoURL)
-	if err != nil {
-		return nil, fmt.Errorf("soda: fetch play infos: %w", err)
-	}
-	if len(playInfos) == 0 {
-		return nil, platform.NewUnavailableError("soda", "track", trackID)
-	}
-	for i := range playInfos {
-		if playInfos[i].Bitrate > 10000 {
-			playInfos[i].Bitrate /= 1000
-		}
-		playInfos[i].Quality = strings.ToLower(strings.TrimSpace(playInfos[i].Quality))
-	}
-	completePlayInfos := make([]sodaPlayInfo, 0, len(playInfos))
-	sawIncompleteDuration := false
-	for _, item := range playInfos {
-		if sodaPlayInfoIsShorterThanTrack(trackData.Duration, item.Duration) {
-			sawIncompleteDuration = true
-			continue
-		}
-		completePlayInfos = append(completePlayInfos, item)
-	}
-	if len(completePlayInfos) == 0 && sawIncompleteDuration {
-		return nil, fmt.Errorf("%w: soda player returned only shorter streams", platform.ErrIncompleteAudio)
-	}
-	playInfos = completePlayInfos
-	if c.logger != nil {
-		choices := make([]string, 0, len(playInfos))
-		for _, item := range playInfos {
-			choices = append(choices, fmt.Sprintf("%s/%s/%d/%d", strings.TrimSpace(item.Quality), strings.TrimSpace(item.Format), item.Bitrate, item.Size))
-		}
-		c.logger.Debug("soda: available play infos", "track_id", trackID, "choices", strings.Join(choices, ","), "requested_quality", quality.String())
-	}
-	info := c.downloadInfoFrom(playInfos, trackID, quality)
-	if info == nil {
-		return nil, platform.NewUnavailableError("soda", "track", trackID)
-	}
-	return info, nil
-}
-
-// sodaPlayInfoIsShorterThanTrack compares the selected media's declared
-// duration (seconds) with the catalog duration (milliseconds). It deliberately
-// has no absolute "short song" cutoff: a real short track passes when both
-// sources agree, while a trial window is rejected only when it is materially
-// shorter than that specific track.
-func sodaPlayInfoIsShorterThanTrack(trackDurationMS int, playDurationSeconds float64) bool {
-	if trackDurationMS <= 0 || playDurationSeconds <= 0 {
-		return false
-	}
-	catalogSeconds := float64(trackDurationMS) / 1000
-	tolerance := catalogSeconds * 0.05
-	if tolerance > 3 {
-		tolerance = 3
-	}
-	return catalogSeconds-playDurationSeconds > tolerance
-}
-
-func (c *Client) downloadAndDecryptOnce(ctx context.Context, rawURL string, info *platform.DownloadInfo, destPath string, progress func(written, total int64)) (int64, error) {
 	if c != nil && c.logger != nil {
-		c.logger.Debug("soda: download begin", "format", info.Format, "url", redactSodaURL(rawURL))
+		c.logger.Debug("soda: download begin", "format", info.Format, "url", redactSodaURL(info.URL))
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return 0, err
-	}
-	for k, v := range info.Headers {
-		if strings.EqualFold(k, "X-Soda-Play-Auth") {
-			continue
-		}
-		req.Header.Set(k, v)
-	}
-	encryptedData, err := c.readMedia(req)
+	encryptedData, err := c.fetchMedia(ctx, append([]string{info.URL}, info.CandidateURLs...), info.Headers, info.Size, progress)
 	if err != nil {
 		return 0, err
 	}
@@ -852,6 +728,104 @@ func (c *Client) downloadAndDecryptOnce(ctx context.Context, rawURL string, info
 		progress(n, n)
 	}
 	return n, nil
+}
+
+// desktopCookie returns the login for desktop requests, empty without a usable one.
+func (c *Client) desktopCookie() string { return c.liveCookie() }
+
+// desktopLoginAllowed reports why a desktop login cannot be used, if so.
+func (c *Client) desktopLoginAllowed() error { return nil }
+
+func (c *Client) FetchDownloadInfo(ctx context.Context, trackID string, quality platform.Quality) (*platform.DownloadInfo, error) {
+	trackID = strings.TrimSpace(trackID)
+	if trackID == "" {
+		return nil, platform.NewNotFoundError("soda", "track", trackID)
+	}
+	info, err := c.resolveMediaPlayer(ctx, trackID, quality)
+	if err == nil {
+		return info, nil
+	}
+	if c.logger != nil {
+		c.logger.Debug("soda: media-player unusable, fallback to H5", "track_id", trackID, "err", err)
+	}
+	return c.fetchH5DownloadInfo(ctx, trackID, quality)
+}
+
+// fetchH5DownloadInfo resolves the signed player URL of the public H5 page.
+func (c *Client) fetchH5DownloadInfo(ctx context.Context, trackID string, quality platform.Quality) (*platform.DownloadInfo, error) {
+	resp, err := c.fetchTrackWeb(ctx, trackID)
+	if err != nil {
+		return nil, err
+	}
+	trackData := resp.TrackInfo
+	if strings.TrimSpace(trackData.ID) == "" {
+		trackData = resp.Track
+	}
+	if strings.TrimSpace(trackData.ID) == "" {
+		return nil, platform.NewNotFoundError("soda", "track", trackID)
+	}
+	if mediaID, previewID := strings.TrimSpace(resp.TrackPlayer.MediaID), strings.TrimSpace(trackData.Preview.VID); mediaID != "" && previewID != "" && mediaID == previewID {
+		return nil, fmt.Errorf("%w: soda player selected the catalog preview media", platform.ErrIncompleteAudio)
+	}
+	playerInfoURL := strings.TrimSpace(resp.TrackPlayer.URLPlayerInfo)
+	if playerInfoURL == "" {
+		return nil, fmt.Errorf("soda: player info url missing")
+	}
+	playInfos, err := c.fetchPlayInfos(ctx, playerInfoURL)
+	if err != nil {
+		return nil, fmt.Errorf("soda: fetch play infos: %w", err)
+	}
+	if len(playInfos) == 0 {
+		return nil, platform.NewUnavailableError("soda", "track", trackID)
+	}
+	for i := range playInfos {
+		if playInfos[i].Bitrate > 10000 {
+			playInfos[i].Bitrate /= 1000
+		}
+		playInfos[i].Quality = strings.ToLower(strings.TrimSpace(playInfos[i].Quality))
+	}
+	completePlayInfos := make([]sodaPlayInfo, 0, len(playInfos))
+	sawIncompleteDuration := false
+	for _, item := range playInfos {
+		if sodaPlayInfoIsShorterThanTrack(trackData.Duration, item.Duration) {
+			sawIncompleteDuration = true
+			continue
+		}
+		completePlayInfos = append(completePlayInfos, item)
+	}
+	if len(completePlayInfos) == 0 && sawIncompleteDuration {
+		return nil, fmt.Errorf("%w: soda player returned only shorter streams", platform.ErrIncompleteAudio)
+	}
+	playInfos = completePlayInfos
+	if c.logger != nil {
+		choices := make([]string, 0, len(playInfos))
+		for _, item := range playInfos {
+			choices = append(choices, fmt.Sprintf("%s/%s/%d/%d", strings.TrimSpace(item.Quality), strings.TrimSpace(item.Format), item.Bitrate, item.Size))
+		}
+		c.logger.Debug("soda: available play infos", "track_id", trackID, "choices", strings.Join(choices, ","), "requested_quality", quality.String())
+	}
+	info := c.downloadInfoFrom(playInfos, trackID, quality)
+	if info == nil {
+		return nil, platform.NewUnavailableError("soda", "track", trackID)
+	}
+	return info, nil
+}
+
+// sodaPlayInfoIsShorterThanTrack compares the selected media's declared
+// duration (seconds) with the catalog duration (milliseconds). It deliberately
+// has no absolute "short song" cutoff: a real short track passes when both
+// sources agree, while a trial window is rejected only when it is materially
+// shorter than that specific track.
+func sodaPlayInfoIsShorterThanTrack(trackDurationMS int, playDurationSeconds float64) bool {
+	if trackDurationMS <= 0 || playDurationSeconds <= 0 {
+		return false
+	}
+	catalogSeconds := float64(trackDurationMS) / 1000
+	tolerance := catalogSeconds * 0.05
+	if tolerance > 3 {
+		tolerance = 3
+	}
+	return catalogSeconds-playDurationSeconds > tolerance
 }
 
 func (c *Client) fetchPlayInfos(ctx context.Context, playerInfoURL string) ([]sodaPlayInfo, error) {
@@ -1773,9 +1747,6 @@ func decryptSodaSample(block cipher.Block, sample []byte, senc sodaSencSample) (
 		}
 		decrypted = append(decrypted, sample[ptr:ptr+clearBytes]...)
 		ptr += clearBytes
-// extractSodaLosslessFLAC takes the FLAC frames out of the MP4 container as they
-// are: the stream header already carries the length and MD5, and encoding them
-// again took ten seconds a song on a one-core server.
 		if encryptedBytes == 0 {
 			continue
 		}
@@ -1802,6 +1773,9 @@ func looksLikeLosslessAudioContainer(data []byte) bool {
 	return bytes.Contains(data[:probeEnd], []byte("fLaC")) || bytes.Contains(data[:probeEnd], []byte("dfLa"))
 }
 
+// extractSodaLosslessFLAC takes the FLAC frames out of the MP4 container as they
+// are: the stream header already carries the length and MD5, and encoding them
+// again took ten seconds a song on a one-core server.
 func extractSodaLosslessFLAC(ctx context.Context, srcPath, dstPath string) error {
 	ffmpegPath, err := exec.LookPath("ffmpeg")
 	if err != nil {

@@ -467,19 +467,19 @@ func TestClientDownloadAndDecrypt_LosslessMP4KeepsDecryptedData(t *testing.T) {
 		Headers: map[string]string{"X-Soda-Play-Auth": "ok"},
 	}
 
-	written, err := client.downloadAndDecryptOnce(context.Background(), server.URL, info, destPath, nil)
+	written, err := client.DownloadAndDecrypt(context.Background(), info, destPath, nil)
 	if err != nil {
-		t.Fatalf("downloadAndDecryptOnce() error = %v", err)
+		t.Fatalf("DownloadAndDecrypt() error = %v", err)
 	}
 	if written != int64(len(decryptedData)) {
-		t.Fatalf("downloadAndDecryptOnce() written = %d, want %d", written, len(decryptedData))
+		t.Fatalf("DownloadAndDecrypt() written = %d, want %d", written, len(decryptedData))
 	}
 	if got := mustReadFile(t, destPath); string(got) != string(decryptedData) {
 		t.Fatalf("downloaded file = %q, want decrypted data %q", string(got), string(decryptedData))
 	}
 }
 
-func TestClientDownloadAndDecryptOnce_LosslessFLACExtractionFailureReturnsError(t *testing.T) {
+func TestClientDownloadAndDecrypt_LosslessFLACExtractionFailureReturnsError(t *testing.T) {
 	tmpDir := t.TempDir()
 	destPath := filepath.Join(tmpDir, "track.mp4")
 	rawData := []byte("lossless-source")
@@ -518,12 +518,12 @@ func TestClientDownloadAndDecryptOnce_LosslessFLACExtractionFailureReturnsError(
 		Headers: map[string]string{},
 	}
 
-	written, err := client.downloadAndDecryptOnce(context.Background(), server.URL, info, destPath, nil)
+	written, err := client.DownloadAndDecrypt(context.Background(), info, destPath, nil)
 	if err == nil || !strings.Contains(err.Error(), "extract playable flac from lossless container") {
-		t.Fatalf("downloadAndDecryptOnce() error = %v, want extraction failure", err)
+		t.Fatalf("DownloadAndDecrypt() error = %v, want extraction failure", err)
 	}
 	if written != 0 {
-		t.Fatalf("downloadAndDecryptOnce() written = %d, want 0", written)
+		t.Fatalf("DownloadAndDecrypt() written = %d, want 0", written)
 	}
 	if !logger.hasWarnContaining("failed to extract playable flac from lossless container") {
 		t.Fatalf("expected warn log, got %#v", logger.warns)
