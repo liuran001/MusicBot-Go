@@ -2,7 +2,9 @@ package applemusic
 
 import (
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,9 +29,6 @@ func buildContribution(cfg *config.Config, logger *logpkg.Logger) (*platformplug
 
 	// Read config values
 	mediaUserToken := cfg.GetPluginString("applemusic", "media_user_token")
-	if mediaUserToken == "" {
-		mediaUserToken = strings.Trim(cfg.GetPluginString("applemusic", "media_user_token"), "`\"'")
-	}
 
 	storefront := cfg.GetPluginString("applemusic", "storefront")
 	if storefront == "" {
@@ -52,7 +51,8 @@ func buildContribution(cfg *config.Config, logger *logpkg.Logger) (*platformplug
 	client.wrapperHost = strings.TrimSpace(cfg.GetPluginString("applemusic", "wrapper_host"))
 	client.persistFunc = func(pairs map[string]string) error {
 		if logger != nil {
-			logger.Debug("applemusic: persist plugin config", "pairs", pairs)
+			// Names only: the values include the account token.
+			logger.Debug("applemusic: persist plugin config", "keys", slices.Sorted(maps.Keys(pairs)))
 		}
 		return cfg.PersistPluginConfig("applemusic", pairs)
 	}

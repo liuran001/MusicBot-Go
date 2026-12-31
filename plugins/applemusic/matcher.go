@@ -10,88 +10,94 @@ import (
 type URLMatcher struct{}
 
 var (
-	// Song: music.apple.com/{country}/song/{slug}/{numericID}
-	appleSongPathRe = regexp.MustCompile(`^/[a-z]{2}/song/[^/]+/(\d{6,})$`)
-	// Album: music.apple.com/{country}/album/{slug}/{numericID}
-	appleAlbumPathRe = regexp.MustCompile(`^/[a-z]{2}/album/[^/]+/(\d{6,})$`)
-	// Artist: music.apple.com/{country}/artist/{slug}/{numericID}
-	appleArtistPathRe = regexp.MustCompile(`^/[a-z]{2}/artist/[^/]+/(\d{6,})$`)
-	// Playlist: music.apple.com/{country}/playlist/{slug}/{playlistID}
-	// Playlist IDs have the format pl.xxxxxxxx
-	applePlaylistPathRe = regexp.MustCompile(`^/[a-z]{2}/playlist/[^/]+/(pl\.[a-zA-Z0-9-]+)$`)
-	// Numeric ID pattern for query parameter extraction.
-	numericIDRe = regexp.MustCompile(`^\d{6,}$`)
+	appleNumericIDRe  = regexp.MustCompile(`^[0-9]+$`)
+	applePlaylistIDRe = regexp.MustCompile(`^pl\.[A-Za-z0-9_-]+$`)
+	appleStorefrontRe = regexp.MustCompile(`^[a-z]{2}$`)
 )
 
 func NewURLMatcher() *URLMatcher { return &URLMatcher{} }
 
 func (m *URLMatcher) MatchURL(rawURL string) (trackID string, matched bool) {
-	parsed, ok := parseAppleURL(rawURL)
+	link, ok := parseAppleURL(rawURL)
 	if !ok {
 		return "", false
 	}
-	// Check query params first: ?i= or ?songId= may carry a song ID in an album URL.
-	query := parsed.Query()
-	if songID := strings.TrimSpace(query.Get("i")); numericIDRe.MatchString(songID) {
-		return songID, true
+	// ?i= or ?songId= carries the song of an album URL.
+	if link.songID != "" {
+		return link.songID, true
 	}
-	if songID := strings.TrimSpace(query.Get("songId")); numericIDRe.MatchString(songID) {
-		return songID, true
-	}
-	// Match song path.
-	if match := appleSongPathRe.FindStringSubmatch(parsed.Path); len(match) == 2 {
-		return match[1], true
-	}
-	return "", false
+	return link.numericID("song")
 }
 
 func (m *URLMatcher) MatchPlaylistURL(rawURL string) (playlistID string, matched bool) {
-	parsed, ok := parseAppleURL(rawURL)
+	link, ok := parseAppleURL(rawURL)
 	if !ok {
 		return "", false
 	}
-	// Match album path -> encode as collection.
-	if match := appleAlbumPathRe.FindStringSubmatch(parsed.Path); len(match) == 2 {
-		// Only treat as album collection when there is no song-level query param.
-		query := parsed.Query()
-		if strings.TrimSpace(query.Get("i")) == "" && strings.TrimSpace(query.Get("songId")) == "" {
-			if encoded := buildAlbumCollectionID(match[1]); encoded != "" {
-				return encoded, true
-			}
-		}
+	// Albums are encoded as collections, unless the URL points at one song.
+	if id, ok := link.numericID("album"); ok && link.songID == "" {
+		return buildAlbumCollectionID(id), true
 	}
-	// Match playlist path.
-	if match := applePlaylistPathRe.FindStringSubmatch(parsed.Path); len(match) == 2 {
-		return match[1], true
+	if link.kind == "playlist" && applePlaylistIDRe.MatchString(link.tail) {
+		return link.tail, true
 	}
 	return "", false
 }
 
 func (m *URLMatcher) MatchArtistURL(rawURL string) (artistID string, matched bool) {
-	parsed, ok := parseAppleURL(rawURL)
+	link, ok := parseAppleURL(rawURL)
 	if !ok {
 		return "", false
 	}
-	if match := appleArtistPathRe.FindStringSubmatch(parsed.Path); len(match) == 2 {
-		return match[1], true
-	}
-	return "", false
+	return link.numericID("artist")
 }
 
-func parseAppleURL(rawURL string) (*url.URL, bool) {
-	if strings.TrimSpace(rawURL) == "" {
-		return nil, false
+// appleLink is a parsed Apple Music URL:
+// https://music.apple.com[/{storefront}]/{kind}[/{slug}]/{id}[?i={song}]
+type appleLink struct {
+	kind   string
+	tail   string
+	songID string
+}
+
+func (l appleLink) numericID(kind string) (string, bool) {
+	// Old iTunes links write the ID as id123.
+	id := strings.TrimPrefix(l.tail, "id")
+	if l.kind != kind || !appleNumericIDRe.MatchString(id) {
+		return "", false
 	}
+	return id, true
+}
+
+func parseAppleURL(rawURL string) (appleLink, bool) {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return nil, false
+	if err != nil || !isAppleMusicHost(parsed.Hostname()) {
+		return appleLink{}, false
 	}
-	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
-	if host == "" {
-		return nil, false
+	segments := strings.FieldsFunc(parsed.Path, func(r rune) bool { return r == '/' })
+	if len(segments) > 1 && appleStorefrontRe.MatchString(segments[0]) {
+		segments = segments[1:]
 	}
-	if host == "music.apple.com" || strings.HasSuffix(host, ".music.apple.com") {
-		return parsed, true
+	if len(segments) < 2 {
+		return appleLink{}, false
 	}
-	return nil, false
+	link := appleLink{kind: strings.ToLower(segments[0]), tail: segments[len(segments)-1]}
+	query := parsed.Query()
+	for _, key := range []string{"i", "songId"} {
+		if id := strings.TrimSpace(query.Get(key)); appleNumericIDRe.MatchString(id) {
+			link.songID = id
+			break
+		}
+	}
+	return link, true
+}
+
+func isAppleMusicHost(host string) bool {
+	host = strings.ToLower(host)
+	for _, base := range []string{"music.apple.com", "itunes.apple.com"} {
+		if host == base || strings.HasSuffix(host, "."+base) {
+			return true
+		}
+	}
+	return false
 }

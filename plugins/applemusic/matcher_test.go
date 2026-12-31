@@ -1,6 +1,10 @@
 package applemusic
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/liuran001/MusicBot-Go/bot/lyric"
+)
 
 func TestMatchURL(t *testing.T) {
 	m := NewURLMatcher()
@@ -17,6 +21,9 @@ func TestMatchURL(t *testing.T) {
 		{"album URL (not a song)", "https://music.apple.com/us/album/1989/1440935467", "", false},
 		{"artist URL (not a song)", "https://music.apple.com/us/artist/yoasobi/1467327778", "", false},
 		{"playlist URL (not a song)", "https://music.apple.com/us/playlist/hits/pl.f4d106fed2bd41149aaacabb233eb5eb", "", false},
+		{"song URL without slug or storefront", "https://music.apple.com/song/1480785411", "1480785411", true},
+		{"old iTunes song in album", "https://itunes.apple.com/us/album/the-book/id1559070892?i=1559070896&l=en", "1559070896", true},
+		{"look-alike host", "https://music.apple.com.example.com/us/song/idol/1480785411", "", false},
 		{"non-apple URL", "https://open.spotify.com/track/123", "", false},
 		{"empty", "", "", false},
 	}
@@ -44,6 +51,8 @@ func TestMatchPlaylistURL(t *testing.T) {
 		wantOK bool
 	}{
 		{"playlist URL", "https://music.apple.com/us/playlist/hits/pl.f4d106fed2bd41149aaacabb233eb5eb", "pl.f4d106fed2bd41149aaacabb233eb5eb", true},
+		{"user playlist with underscore", "https://music.apple.com/cn/playlist/mix/pl.u-aB_12-x", "pl.u-aB_12-x", true},
+		{"old iTunes album", "https://itunes.apple.com/album/id1440935467", "album:1440935467", true},
 		{"album URL as collection", "https://music.apple.com/us/album/1989/1440935467", "album:1440935467", true},
 		{"album URL with song query (not playlist)", "https://music.apple.com/us/album/1989/1440935467?i=1440935397", "", false},
 		{"song URL (not playlist)", "https://music.apple.com/us/song/idol/1480785411", "", false},
@@ -73,6 +82,7 @@ func TestMatchArtistURL(t *testing.T) {
 		wantOK bool
 	}{
 		{"artist URL", "https://music.apple.com/us/artist/yoasobi/1467327778", "1467327778", true},
+		{"short artist ID", "https://geo.music.apple.com/us/artist/u2/id78500", "78500", true},
 		{"song URL (not artist)", "https://music.apple.com/us/song/idol/1480785411", "", false},
 		{"non-apple URL", "https://example.com/artist/123", "", false},
 	}
@@ -170,9 +180,9 @@ func TestParseTTMLToLRC(t *testing.T) {
   </body>
 </tt>`
 
-	result := parseTTMLToLRC(ttml)
+	result := lyric.TTMLToLRC(ttml)
 	if result == "" {
-		t.Fatal("parseTTMLToLRC returned empty")
+		t.Fatal("TTMLToLRC returned empty")
 	}
 	if !contains(result, "[00:15.00]First line") {
 		t.Errorf("expected '[00:15.00]First line' in result:\n%s", result)
@@ -199,9 +209,9 @@ func TestParseTTMLToLRC_AppleMusic(t *testing.T) {
 </body>
 </tt>`
 
-	result := parseTTMLToLRC(ttml)
+	result := lyric.TTMLToLRC(ttml)
 	if result == "" {
-		t.Fatal("parseTTMLToLRC returned empty for Apple Music format")
+		t.Fatal("TTMLToLRC returned empty for Apple Music format")
 	}
 	if !contains(result, "[00:27.39]I been tryna call") {
 		t.Errorf("expected '[00:27.39]I been tryna call' in result:\n%s", result)
@@ -214,27 +224,12 @@ func TestParseTTMLToLRC_AppleMusic(t *testing.T) {
 	}
 }
 
-func TestParseTimeToMillis(t *testing.T) {
-	tests := []struct {
-		input string
-		want  int64
-	}{
-		{"00:15.000", 15000},
-		{"01:30.500", 90500},
-		{"1:02:03.456", 3723456},
-		{"00:00.000", 0},
-		// Apple Music TTML uses plain seconds (no colon prefix)
-		{"27.395", 27395},
-		{"48.621", 48621},
-		{"0.000", 0},
-		{"120.500", 120500},
-		{"", 0},
-	}
-	for _, tt := range tests {
-		got := parseTimeToMillis(tt.input)
-		if got != tt.want {
-			t.Errorf("parseTimeToMillis(%q) = %d, want %d", tt.input, got, tt.want)
-		}
+func TestTTMLToLRCKeepsWordSpaces(t *testing.T) {
+	ttml := `<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
+<p begin="9.731" end="12.0"><span begin="9.731" end="10.1">The</span> <span begin="10.1" end="10.8">club</span> <span begin="10.8" end="11">is</span><span begin="11" end="11.2">n't</span><span ttm:role="x-bg"><span begin="11.2" end="12">(ooh)</span></span><span ttm:role="x-translation" xml:lang="zh-Hans">夜店</span></p>
+<p>No timing</p></div></body></tt>`
+	if got, want := lyric.TTMLToLRC(ttml), "[00:09.73]The club isn't\nNo timing"; got != want {
+		t.Fatalf("TTMLToLRC = %q, want %q", got, want)
 	}
 }
 
@@ -248,6 +243,11 @@ func TestNormalizeMediaUserToken(t *testing.T) {
 		{`"token123"`, "token123"},
 		{"'token123'", "token123"},
 		{"", ""},
+		{"0.padded+token==", "0.padded+token=="},
+		{"Cookie: geo=US; media-user-token=0.abc==; itspod=1", "0.abc=="},
+		{`{"guid":"device","musicToken":"0.music","fairplay":"kept out"}`, "0.music"},
+		{`{"guid":"device"}`, ""},
+		{"geo=US; itspod=1", ""},
 	}
 	for _, tt := range tests {
 		got := normalizeMediaUserToken(tt.input)

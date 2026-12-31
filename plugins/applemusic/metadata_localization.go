@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -19,6 +19,7 @@ import (
 const (
 	metadataLocalizationTimeout     = 8 * time.Second
 	metadataLocalizationConcurrency = 4
+	metadataLocalizationBatchSize   = 25
 )
 
 type appleMusicMetadataLocale struct {
@@ -62,34 +63,41 @@ func (p *AppleMusicPlatform) LocalizeTrack(ctx context.Context, track *platform.
 }
 
 func (p *AppleMusicPlatform) fetchLocalizedEquivalent(ctx context.Context, track *platform.Track, locale appleMusicMetadataLocale) (appleMusicResource, error) {
-	endpoint, err := url.Parse(fmt.Sprintf("%s/v1/catalog/%s/songs", appleMusicBaseURL, locale.storefront))
+	response, err := p.fetchEquivalents(ctx, []string{track.ID}, locale)
 	if err != nil {
 		return appleMusicResource{}, err
 	}
-	query := endpoint.Query()
-	query.Set("filter[equivalents]", track.ID)
-	query.Set("include", "albums,artists")
-	query.Set("l", locale.catalogLanguage)
-	endpoint.RawQuery = query.Encode()
+	if candidate, ok := pickEquivalent(track, response.Data); ok {
+		return candidate, nil
+	}
+	return appleMusicResource{}, platform.NewNotFoundError("applemusic", "localized track", track.ID)
+}
 
-	body, err := p.client.doAnonymousMetadataRequest(ctx, endpoint.String(), true)
+func (p *AppleMusicPlatform) fetchEquivalents(ctx context.Context, trackIDs []string, locale appleMusicMetadataLocale) (*appleMusicResponse, error) {
+	query := songLinkQuery(locale.catalogLanguage)
+	query.Set("filter[equivalents]", strings.Join(trackIDs, ","))
+	body, err := p.client.doAnonymousMetadataRequest(ctx, catalogURL(locale.storefront, "songs", query), true)
 	if err != nil {
-		return appleMusicResource{}, err
+		return nil, err
 	}
 	var response appleMusicResponse
 	if err := json.Unmarshal(body, &response); err != nil {
-		return appleMusicResource{}, fmt.Errorf("applemusic: parse localized metadata response: %w", err)
+		return nil, fmt.Errorf("applemusic: parse localized metadata response: %w", err)
 	}
-	for _, candidate := range response.Data {
+	return &response, nil
+}
+
+func pickEquivalent(track *platform.Track, candidates []appleMusicResource) (appleMusicResource, bool) {
+	for _, candidate := range candidates {
 		if strings.TrimSpace(candidate.Attributes.Name) == "" {
 			continue
 		}
 		if track.ISRC != "" && !strings.EqualFold(track.ISRC, candidate.Attributes.ISRC) {
 			continue
 		}
-		return candidate, nil
+		return candidate, true
 	}
-	return appleMusicResource{}, platform.NewNotFoundError("applemusic", "localized track", track.ID)
+	return appleMusicResource{}, false
 }
 
 // doAnonymousMetadataRequest deliberately omits the account media-user-token.
@@ -105,7 +113,8 @@ func (c *Client) doAnonymousMetadataRequest(ctx context.Context, requestURL stri
 	}
 	req.Header.Set("Authorization", "Bearer "+c.getDeveloperToken())
 	req.Header.Set("Origin", appleMusicOrigin)
-	req.Header.Set("User-Agent", appleMusicUA)
+	req.Header.Set("User-Agent", appleMusicAPIUA)
+	req.Header.Set("Accept", "application/json")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -227,23 +236,50 @@ func isLikelyLanguageName(value, language string) bool {
 	}
 }
 
+// localizeTrackList overlays localized names in place. Lists are looked up in
+// batches: a long playlist would otherwise need one request per track.
 func (p *AppleMusicPlatform) localizeTrackList(ctx context.Context, tracks []platform.Track) {
-	if len(tracks) == 0 {
+	locale, ok := appleMusicMetadataLocales[i18n.From(ctx).Lang()]
+	if !ok || p == nil || p.client == nil {
+		return
+	}
+	pending := make([]int, 0, len(tracks))
+	for i := range tracks {
+		if tracks[i].ID != "" && tracks[i].MetadataLanguage != locale.botLanguage {
+			pending = append(pending, i)
+		}
+	}
+	if len(pending) == 0 {
 		return
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, metadataLocalizationTimeout)
 	defer cancel()
 	group, groupCtx := errgroup.WithContext(lookupCtx)
 	group.SetLimit(metadataLocalizationConcurrency)
-	for i := range tracks {
-		if groupCtx.Err() != nil {
-			break
-		}
-		i := i
+	for batch := range slices.Chunk(pending, metadataLocalizationBatchSize) {
 		group.Go(func() error {
-			localized, err := p.LocalizeTrack(groupCtx, &tracks[i])
-			if err == nil && localized != nil {
-				tracks[i] = *localized
+			ids := make([]string, len(batch))
+			for i, index := range batch {
+				ids[i] = tracks[index].ID
+			}
+			response, err := p.fetchEquivalents(groupCtx, ids, locale)
+			if err != nil || response.Meta == nil {
+				return nil // names stay as they are
+			}
+			songs := make(map[string]appleMusicResource, len(response.Data))
+			for _, song := range response.Data {
+				songs[song.ID] = song
+			}
+			for _, index := range batch {
+				var candidates []appleMusicResource
+				for _, match := range response.Meta.Filters.Equivalents[tracks[index].ID] {
+					if song, ok := songs[match.ID]; ok {
+						candidates = append(candidates, song)
+					}
+				}
+				if song, ok := pickEquivalent(&tracks[index], candidates); ok {
+					tracks[index] = *overlayLocalizedTrackNames(&tracks[index], song, locale.botLanguage)
+				}
 			}
 			return nil
 		})

@@ -175,7 +175,7 @@ func (c *Client) callWebPlayback(ctx context.Context, trackID string) ([]webPlay
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", appleMusicOrigin)
 	req.Header.Set("User-Agent", appleMusicUA)
-	req.Header.Set("media-user-token", c.mediaUserToken)
+	req.Header.Set("media-user-token", c.MediaUserToken())
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -228,7 +228,7 @@ func (c *Client) acquireLicense(ctx context.Context, challenge []byte, adamId, u
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Origin", appleMusicOrigin)
 	req.Header.Set("User-Agent", appleMusicUA)
-	req.Header.Set("media-user-token", c.mediaUserToken)
+	req.Header.Set("media-user-token", c.MediaUserToken())
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

@@ -19,18 +19,18 @@ type storefrontInfo struct {
 
 // fetchStorefrontInfo queries /v1/me/storefront for the account's storefront
 // and the languages it supports. Requires a media-user-token.
-func (c *Client) fetchStorefrontInfo(ctx context.Context) (*storefrontInfo, error) {
+func (c *Client) fetchStorefrontInfo(ctx context.Context, token string) (*storefrontInfo, error) {
 	if c == nil {
 		return nil, fmt.Errorf("applemusic client unavailable")
 	}
-	if strings.TrimSpace(c.mediaUserToken) == "" {
+	if token == "" {
 		return nil, fmt.Errorf("media-user-token 未配置")
 	}
 	if err := c.ensureDeveloperToken(ctx); err != nil {
 		return nil, err
 	}
 
-	body, err := c.doRequestInner(ctx, appleMusicBaseURL+"/v1/me/storefront", false)
+	body, err := c.doRequestInner(ctx, appleMusicBaseURL+"/v1/me/storefront", token, true)
 	if err != nil {
 		return nil, err
 	}
@@ -64,6 +64,8 @@ func (c *Client) CurrentStorefront() string {
 	if c == nil {
 		return ""
 	}
+	c.accountMu.RLock()
+	defer c.accountMu.RUnlock()
 	return c.storefront
 }
 
@@ -71,6 +73,8 @@ func (c *Client) CurrentLanguage() string {
 	if c == nil {
 		return ""
 	}
+	c.accountMu.RLock()
+	defer c.accountMu.RUnlock()
 	return c.language
 }
 
@@ -86,7 +90,7 @@ func (c *Client) SetLanguage(ctx context.Context, lang string) error {
 		return fmt.Errorf("语言不能为空")
 	}
 
-	info, err := c.fetchStorefrontInfo(ctx)
+	info, err := c.fetchStorefrontInfo(ctx, c.userToken(ctx))
 	if err != nil {
 		return err
 	}
@@ -103,8 +107,10 @@ func (c *Client) SetLanguage(ctx context.Context, lang string) error {
 		}
 	}
 
+	c.accountMu.Lock()
 	c.language = lang
 	c.languageExplicit = true
+	c.accountMu.Unlock()
 	if c.persistFunc == nil {
 		return fmt.Errorf("配置持久化不可用")
 	}

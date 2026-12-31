@@ -40,10 +40,9 @@ func TestGetDownloadInfoEnhancedQualityRequiresWrapper(t *testing.T) {
 					requests.Add(1)
 					return qualityTestResponse(req, `{"data":[{"id":"1","attributes":{}}]}`), nil
 				})},
-				developerToken:     "test-token",
-				storefront:         "us",
-				language:           "en-US",
-				storefrontDetected: true,
+				developerToken: "test-token",
+				storefront:     "us",
+				language:       "en-US",
 			}
 
 			_, err := client.GetDownloadInfo(context.Background(), "1", quality)
@@ -71,11 +70,10 @@ aac.m3u8
 			}
 			return qualityTestResponse(req, songResponse), nil
 		})},
-		developerToken:     "test-token",
-		storefront:         "us",
-		language:           "en-US",
-		storefrontDetected: true,
-		wrapperHost:        "wrapper.test",
+		developerToken: "test-token",
+		storefront:     "us",
+		language:       "en-US",
+		wrapperHost:    "wrapper.test",
 	}
 
 	_, err := client.GetDownloadInfo(context.Background(), "1", platform.QualityLossless)
@@ -95,11 +93,10 @@ func TestGetDownloadInfoAtmosRejectsExplicitCatalogAbsence(t *testing.T) {
 			}
 			return qualityTestResponse(req, songResponse), nil
 		})},
-		developerToken:     "test-token",
-		storefront:         "us",
-		language:           "en-US",
-		storefrontDetected: true,
-		wrapperHost:        "wrapper.test",
+		developerToken: "test-token",
+		storefront:     "us",
+		language:       "en-US",
+		wrapperHost:    "wrapper.test",
 	}
 
 	_, err := client.GetDownloadInfo(context.Background(), "1", platform.QualityAtmos)

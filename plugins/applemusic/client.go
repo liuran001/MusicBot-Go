@@ -1,10 +1,8 @@
 package applemusic
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,27 +23,33 @@ import (
 )
 
 const (
-	appleMusicBaseURL        = "https://amp-api.music.apple.com"
-	appleMusicOrigin         = "https://music.apple.com"
+	appleMusicBaseURL = "https://amp-api.music.apple.com"
+	appleMusicOrigin  = "https://music.apple.com"
+	// appleMusicUA is the browser identity for the web page and web playback;
+	// catalog and account requests use the app's own identity.
 	appleMusicUA             = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36"
+	appleMusicAPIUA          = "Music/5.0.2"
 	appleMusicSongExtensions = "extendedAssetUrls,audioVariants"
 	defaultArtworkSize       = 1200
 )
 
 // Client is the Apple Music API client.
 type Client struct {
-	httpClient         *http.Client
-	developerToken     string
-	mediaUserToken     string
-	storefront         string
-	language           string
-	languageExplicit   bool             // user explicitly configured language; don't override on storefront auto-detect
-	wrapperHost        string           // Host of the wrapper service (e.g. "127.0.0.1"), empty = disabled
-	wvDevice           *widevine.Device // Widevine L3 device for native decryption
-	storefrontDetected bool
-	logger             *logpkg.Logger
-	persistFunc        func(pairs map[string]string) error
-	tokenMu            sync.RWMutex
+	httpClient        *http.Client
+	developerToken    string
+	mediaUserToken    string
+	storefront        string
+	language          string
+	languageExplicit  bool             // user explicitly configured language; don't override on storefront auto-detect
+	wrapperHost       string           // Host of the wrapper service (e.g. "127.0.0.1"), empty = disabled
+	wvDevice          *widevine.Device // Widevine L3 device for native decryption
+	accountMu         sync.RWMutex     // guards mediaUserToken, storefront, language and the fields below
+	detectMu          sync.Mutex       // serializes storefront detection
+	storefrontToken   string           // media-user-token the storefront was detected for
+	storefrontRetryAt time.Time
+	logger            *logpkg.Logger
+	persistFunc       func(pairs map[string]string) error
+	tokenMu           sync.RWMutex
 }
 
 // NewClient creates an Apple Music API client.
@@ -61,7 +65,7 @@ func NewClient(mediaUserToken, storefront, language string, timeout time.Duratio
 	}
 	return &Client{
 		httpClient:     &http.Client{Timeout: timeout},
-		mediaUserToken: strings.TrimSpace(mediaUserToken),
+		mediaUserToken: normalizeMediaUserToken(mediaUserToken),
 		storefront:     storefront,
 		language:       language,
 		logger:         logger,
@@ -193,59 +197,10 @@ func (c *Client) doRequest(ctx context.Context, reqURL string) ([]byte, error) {
 	if err := c.ensureDeveloperToken(ctx); err != nil {
 		return nil, err
 	}
-	c.autoDetectStorefront(ctx)
-	return c.doRequestInner(ctx, reqURL, true)
+	return c.doRequestInner(ctx, reqURL, c.userToken(ctx), true)
 }
 
-// autoDetectStorefront queries /v1/me/storefront to match the account region.
-// Lyrics and some other endpoints require the storefront to match the account.
-func (c *Client) autoDetectStorefront(ctx context.Context) {
-	if c.storefrontDetected || strings.TrimSpace(c.mediaUserToken) == "" {
-		return
-	}
-	c.storefrontDetected = true // only try once
-
-	sfURL := appleMusicBaseURL + "/v1/me/storefront"
-	body, err := c.doRequestInner(ctx, sfURL, false)
-	if err != nil {
-		if c.logger != nil {
-			c.logger.Debug("applemusic: storefront auto-detect failed", "error", err)
-		}
-		return
-	}
-
-	var resp struct {
-		Data []struct {
-			ID         string `json:"id"`
-			Attributes struct {
-				DefaultLanguageTag string   `json:"defaultLanguageTag"`
-				Name               string   `json:"name"`
-				SupportedLangs     []string `json:"supportedLanguageTags"`
-			} `json:"attributes"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(body, &resp); err != nil || len(resp.Data) == 0 {
-		return
-	}
-
-	detected := resp.Data[0].ID
-	if detected != "" && detected != c.storefront {
-		if c.logger != nil {
-			c.logger.Info("applemusic: auto-detected storefront",
-				"configured", c.storefront, "detected", detected,
-				"name", resp.Data[0].Attributes.Name)
-		}
-		c.storefront = detected
-		// Follow the storefront's default language ONLY when the user did not
-		// explicitly configure one. An explicit language must always be honored
-		// (as long as the storefront supports it).
-		if !c.languageExplicit && resp.Data[0].Attributes.DefaultLanguageTag != "" {
-			c.language = resp.Data[0].Attributes.DefaultLanguageTag
-		}
-	}
-}
-
-func (c *Client) doRequestInner(ctx context.Context, reqURL string, retry bool) ([]byte, error) {
+func (c *Client) doRequestInner(ctx context.Context, reqURL, userToken string, retry bool) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
 		return nil, err
@@ -253,11 +208,12 @@ func (c *Client) doRequestInner(ctx context.Context, reqURL string, retry bool) 
 
 	req.Header.Set("Authorization", "Bearer "+c.getDeveloperToken())
 	req.Header.Set("Origin", appleMusicOrigin)
-	req.Header.Set("User-Agent", appleMusicUA)
-	if strings.TrimSpace(c.mediaUserToken) != "" {
-		req.Header.Set("media-user-token", c.mediaUserToken)
+	req.Header.Set("User-Agent", appleMusicAPIUA)
+	req.Header.Set("Accept", "application/json")
+	if userToken != "" {
+		req.Header.Set("media-user-token", userToken)
 		// Also set as cookie — some endpoints (lyrics) require cookie-based auth.
-		req.AddCookie(&http.Cookie{Name: "media-user-token", Value: c.mediaUserToken})
+		req.AddCookie(&http.Cookie{Name: "media-user-token", Value: userToken})
 	}
 
 	resp, err := c.httpClient.Do(req)
@@ -280,9 +236,15 @@ func (c *Client) doRequestInner(ctx context.Context, reqURL string, retry bool) 
 			if err := c.ensureDeveloperToken(ctx); err != nil {
 				return nil, err
 			}
-			return c.doRequestInner(ctx, reqURL, false)
+			return c.doRequestInner(ctx, reqURL, userToken, false)
 		}
 		return nil, &platform.PlatformError{Platform: "applemusic", Resource: "api", Err: platform.ErrAuthRequired}
+	case http.StatusForbidden:
+		// Account endpoints answer 403 for an invalid or expired media-user-token.
+		if strings.HasPrefix(req.URL.Path, "/v1/me/") {
+			return nil, &platform.PlatformError{Platform: "applemusic", Resource: "account", Err: platform.ErrAuthRequired}
+		}
+		return nil, fmt.Errorf("applemusic: HTTP %d: %s", resp.StatusCode, string(body[:min(len(body), 200)]))
 	case http.StatusTooManyRequests:
 		return nil, platform.NewRateLimitedError("applemusic")
 	case http.StatusNotFound:
@@ -302,17 +264,14 @@ func (c *Client) Search(ctx context.Context, query string, limit int) ([]platfor
 		limit = 25
 	}
 
-	reqURL := fmt.Sprintf("%s/v1/catalog/%s/search?term=%s&types=songs&limit=%d&l=%s",
-		appleMusicBaseURL, c.storefront, url.QueryEscape(query), limit, c.language)
-
-	body, err := c.doRequest(ctx, reqURL)
+	storefront, language := c.region(ctx)
+	params := songLinkQuery(language)
+	params.Set("term", query)
+	params.Set("types", "songs")
+	params.Set("limit", strconv.Itoa(limit))
+	resp, err := c.fetchCatalog(ctx, catalogURL(storefront, "search", params))
 	if err != nil {
 		return nil, err
-	}
-
-	var resp appleMusicResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("applemusic: parse search response: %w", err)
 	}
 	if resp.Results == nil || resp.Results.Songs == nil {
 		return nil, nil
@@ -328,52 +287,48 @@ func (c *Client) Search(ctx context.Context, query string, limit int) ([]platfor
 // --- Track ---
 
 func (c *Client) GetTrack(ctx context.Context, trackID string) (*platform.Track, error) {
-	reqURL := fmt.Sprintf("%s/v1/catalog/%s/songs/%s?include=albums,artists&extend=%s&l=%s",
-		appleMusicBaseURL, c.storefront, trackID, appleMusicSongExtensions, c.language)
-
-	body, err := c.doRequest(ctx, reqURL)
+	song, err := c.fetchSong(ctx, trackID)
 	if err != nil {
 		return nil, err
 	}
+	track := convertSong(*song)
+	return &track, nil
+}
 
-	var resp appleMusicResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("applemusic: parse track response: %w", err)
+func (c *Client) fetchSong(ctx context.Context, trackID string) (*appleMusicResource, error) {
+	storefront, language := c.region(ctx)
+	params := songLinkQuery(language)
+	params.Set("extend", appleMusicSongExtensions)
+	resp, err := c.fetchCatalog(ctx, catalogURL(storefront, "songs/"+url.PathEscape(trackID), params))
+	if err != nil {
+		return nil, err
 	}
 	if len(resp.Data) == 0 {
 		return nil, platform.NewNotFoundError("applemusic", "track", trackID)
 	}
-
-	track := convertSong(resp.Data[0])
-	return &track, nil
+	return &resp.Data[0], nil
 }
 
 // --- Album ---
 
 func (c *Client) GetAlbum(ctx context.Context, albumID string) (*platform.Album, []platform.Track, error) {
-	reqURL := fmt.Sprintf("%s/v1/catalog/%s/albums/%s?include=tracks,artists&l=%s",
-		appleMusicBaseURL, c.storefront, albumID, c.language)
-
-	body, err := c.doRequest(ctx, reqURL)
+	storefront, language := c.region(ctx)
+	params := songLinkQuery(language)
+	params.Set("include", "tracks,artists")
+	// The album is itself an albums resource; limiting that type would strip it.
+	params.Del("fields[albums]")
+	resp, err := c.fetchCatalog(ctx, catalogURL(storefront, "albums/"+url.PathEscape(albumID), params))
 	if err != nil {
 		return nil, nil, err
-	}
-
-	var resp appleMusicResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, nil, fmt.Errorf("applemusic: parse album response: %w", err)
 	}
 	if len(resp.Data) == 0 {
 		return nil, nil, platform.NewNotFoundError("applemusic", "album", albumID)
 	}
 
 	album := convertAlbum(resp.Data[0])
-
-	var tracks []platform.Track
-	if rel := resp.Data[0].Relationships; rel != nil && rel.Tracks != nil {
-		for _, t := range rel.Tracks.Data {
-			tracks = append(tracks, convertSong(t))
-		}
+	tracks, err := c.allTracks(ctx, resp.Data[0], language)
+	if err != nil {
+		return nil, nil, err
 	}
 	return &album, tracks, nil
 }
@@ -381,17 +336,10 @@ func (c *Client) GetAlbum(ctx context.Context, albumID string) (*platform.Album,
 // --- Artist ---
 
 func (c *Client) GetArtist(ctx context.Context, artistID string) (*platform.Artist, error) {
-	reqURL := fmt.Sprintf("%s/v1/catalog/%s/artists/%s?l=%s",
-		appleMusicBaseURL, c.storefront, artistID, c.language)
-
-	body, err := c.doRequest(ctx, reqURL)
+	storefront, language := c.region(ctx)
+	resp, err := c.fetchCatalog(ctx, catalogURL(storefront, "artists/"+url.PathEscape(artistID), url.Values{"l": {language}}))
 	if err != nil {
 		return nil, err
-	}
-
-	var resp appleMusicResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("applemusic: parse artist response: %w", err)
 	}
 	if len(resp.Data) == 0 {
 		return nil, platform.NewNotFoundError("applemusic", "artist", artistID)
@@ -404,17 +352,12 @@ func (c *Client) GetArtist(ctx context.Context, artistID string) (*platform.Arti
 // --- Playlist ---
 
 func (c *Client) GetPlaylist(ctx context.Context, playlistID string) (*platform.Playlist, error) {
-	reqURL := fmt.Sprintf("%s/v1/catalog/%s/playlists/%s?include=tracks&l=%s",
-		appleMusicBaseURL, c.storefront, playlistID, c.language)
-
-	body, err := c.doRequest(ctx, reqURL)
+	storefront, language := c.region(ctx)
+	params := songLinkQuery(language)
+	params.Set("include", "tracks")
+	resp, err := c.fetchCatalog(ctx, catalogURL(storefront, "playlists/"+url.PathEscape(playlistID), params))
 	if err != nil {
 		return nil, err
-	}
-
-	var resp appleMusicResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("applemusic: parse playlist response: %w", err)
 	}
 	if len(resp.Data) == 0 {
 		return nil, platform.NewNotFoundError("applemusic", "playlist", playlistID)
@@ -422,12 +365,9 @@ func (c *Client) GetPlaylist(ctx context.Context, playlistID string) (*platform.
 
 	res := resp.Data[0]
 	attrs := res.Attributes
-
-	var tracks []platform.Track
-	if rel := res.Relationships; rel != nil && rel.Tracks != nil {
-		for _, t := range rel.Tracks.Data {
-			tracks = append(tracks, convertSong(t))
-		}
+	tracks, err := c.allTracks(ctx, res, language)
+	if err != nil {
+		return nil, err
 	}
 
 	return &platform.Playlist{
@@ -445,63 +385,42 @@ func (c *Client) GetPlaylist(ctx context.Context, playlistID string) (*platform.
 
 // --- Lyrics ---
 
-func (c *Client) GetLyrics(ctx context.Context, trackID string) (string, error) {
-	ttml, err := c.GetLyricsTTML(ctx, trackID)
-	if err != nil {
-		return "", err
+// GetLyricsTTML returns Apple Music's TTML document for a track: word-timed when
+// Apple has it, line-timed otherwise.
+func (c *Client) GetLyricsTTML(ctx context.Context, trackID string) (string, error) {
+	ttml, err := c.fetchLyricsTTML(ctx, trackID, "syllable-lyrics")
+	if err == nil || ctx.Err() != nil || errors.Is(err, platform.ErrRateLimited) {
+		return ttml, err
 	}
-	return parseTTMLToLRC(ttml), nil
+	// Some tracks and storefronts only have line lyrics.
+	return c.fetchLyricsTTML(ctx, trackID, "lyrics")
 }
 
-// GetLyricsTTML returns Apple Music's native word-timed TTML document for a
-// track. This is the raw form used by the lyric format converter.
-func (c *Client) GetLyricsTTML(ctx context.Context, trackID string) (string, error) {
-	reqURL := fmt.Sprintf("%s/v1/catalog/%s/songs/%s/lyrics?l=%s",
-		appleMusicBaseURL, c.storefront, trackID, c.language)
-
-	body, err := c.doRequest(ctx, reqURL)
+func (c *Client) fetchLyricsTTML(ctx context.Context, trackID, endpoint string) (string, error) {
+	storefront, language := c.region(ctx)
+	path := "songs/" + url.PathEscape(trackID) + "/" + endpoint
+	resp, err := c.fetchCatalog(ctx, catalogURL(storefront, path, url.Values{"l": {language}}))
 	if err != nil {
 		return "", err
 	}
-
-	var resp appleMusicResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return "", fmt.Errorf("applemusic: parse lyrics response: %w", err)
-	}
-	if len(resp.Data) == 0 {
+	if len(resp.Data) == 0 || strings.TrimSpace(resp.Data[0].Attributes.TTML) == "" {
 		return "", platform.NewUnavailableError("applemusic", "lyrics", trackID)
 	}
-
-	ttml := resp.Data[0].Attributes.TTML
-	if ttml == "" {
-		return "", platform.NewUnavailableError("applemusic", "lyrics", trackID)
-	}
-	return ttml, nil
+	return resp.Data[0].Attributes.TTML, nil
 }
 
 // --- Download ---
 
 func (c *Client) GetDownloadInfo(ctx context.Context, trackID string, quality platform.Quality) (*platform.DownloadInfo, error) {
 	// Fetch song details to confirm the track exists / is available.
-	reqURL := fmt.Sprintf("%s/v1/catalog/%s/songs/%s?include=albums,artists&extend=%s&l=%s",
-		appleMusicBaseURL, c.storefront, trackID, appleMusicSongExtensions, c.language)
-
-	body, err := c.doRequest(ctx, reqURL)
+	song, err := c.fetchSong(ctx, trackID)
 	if err != nil {
 		return nil, err
 	}
-
-	var resp appleMusicResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("applemusic: parse song response: %w", err)
-	}
-	if len(resp.Data) == 0 {
-		return nil, platform.NewNotFoundError("applemusic", "track", trackID)
-	}
 	if quality == platform.QualityAtmos {
 		available := appleMusicAtmosAvailability(
-			resp.Data[0].Attributes.AudioTraits,
-			resp.Data[0].Attributes.AudioVariants,
+			song.Attributes.AudioTraits,
+			song.Attributes.AudioVariants,
 		)
 		// A nil signal is deliberately not rejected: older storefront/API
 		// responses may omit both fields even though the wrapper manifest still
@@ -550,7 +469,7 @@ func (c *Client) GetDownloadInfo(ctx context.Context, trackID string, quality pl
 	}
 
 	// Priority 2: Native Widevine decryption (built-in, AAC 256k, zero-config).
-	if c.wvDevice != nil && strings.TrimSpace(c.mediaUserToken) != "" {
+	if c.wvDevice != nil && c.MediaUserToken() != "" {
 		info, err := c.fetchDecrypted(ctx, trackID)
 		if err == nil && info != nil {
 			return info, nil
@@ -572,20 +491,9 @@ func (c *Client) GetDownloadInfo(ctx context.Context, trackID string, quality pl
 		}
 	}
 
-	// Priority 4: WebPlayback encrypted mp4 (full track, DRM-encrypted).
-	if strings.TrimSpace(c.mediaUserToken) != "" {
-		info, err := c.fetchWebPlayback(ctx, trackID)
-		if err == nil && info != nil {
-			return info, nil
-		}
-		if c.logger != nil {
-			c.logger.Debug("applemusic: webplayback failed", "track_id", trackID, "error", err)
-		}
-	}
-
 	// No full-quality source succeeded. We intentionally do NOT fall back to the
-	// 30-second preview clip — a preview is not a real download, so treat it as
-	// "track unavailable".
+	// 30-second preview clip or to the still-encrypted web playback file: neither
+	// is a playable download, so treat it as "track unavailable".
 	return nil, platform.NewUnavailableError("applemusic", "track", trackID)
 }
 
@@ -660,170 +568,6 @@ type webPlaybackMetadata struct {
 	SampleRate    int    `json:"sampleRate"`
 	ItemName      string `json:"itemName"`
 	Duration      int    `json:"duration"` // millis
-}
-
-func (c *Client) fetchWebPlayback(ctx context.Context, trackID string) (*platform.DownloadInfo, error) {
-	if err := c.ensureDeveloperToken(ctx); err != nil {
-		return nil, err
-	}
-
-	payload, err := json.Marshal(map[string]string{"salableAdamId": trackID})
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webPlaybackURL, bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.getDeveloperToken())
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", appleMusicOrigin)
-	req.Header.Set("User-Agent", appleMusicUA)
-	req.Header.Set("media-user-token", c.mediaUserToken)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("applemusic: webplayback HTTP %d: %s", resp.StatusCode, string(respBody))
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
-	if err != nil {
-		return nil, err
-	}
-
-	var wpResp webPlaybackResponse
-	if err := json.Unmarshal(body, &wpResp); err != nil {
-		return nil, fmt.Errorf("applemusic: parse webplayback response: %w", err)
-	}
-	if len(wpResp.SongList) == 0 || len(wpResp.SongList[0].Assets) == 0 {
-		return nil, fmt.Errorf("applemusic: no assets in webplayback response")
-	}
-
-	// Select best asset: prefer ctrp256 (Widevine, highest quality downloadable).
-	assets := wpResp.SongList[0].Assets
-	selected := assets[0]
-	for _, a := range assets {
-		if a.Flavor == "28:ctrp256" {
-			selected = a
-			break
-		}
-	}
-	// Fallback preference order if ctrp256 not found.
-	if selected.Flavor != "28:ctrp256" {
-		for _, a := range assets {
-			if a.Metadata.BitRate > selected.Metadata.BitRate {
-				selected = a
-			}
-		}
-	}
-
-	hlsURL := strings.TrimSpace(selected.URL)
-	if hlsURL == "" {
-		return nil, fmt.Errorf("applemusic: empty HLS URL in webplayback response")
-	}
-
-	// Parse the m3u8 to find the actual mp4 segment URL.
-	mp4URL, mp4Size, err := c.resolveHLSToMP4(ctx, hlsURL)
-	if err != nil {
-		return nil, fmt.Errorf("applemusic: resolve HLS: %w", err)
-	}
-
-	bitrate := selected.Metadata.BitRate
-	if bitrate <= 0 {
-		bitrate = 256
-	}
-
-	quality := platform.QualityHigh
-	if bitrate >= 256 {
-		quality = platform.QualityHigh
-	}
-
-	if c.logger != nil {
-		c.logger.Debug("applemusic: webplayback resolved",
-			"track_id", trackID, "flavor", selected.Flavor,
-			"bitrate", bitrate, "size", mp4Size)
-	}
-
-	return &platform.DownloadInfo{
-		URL:     mp4URL,
-		Format:  "m4a",
-		Size:    mp4Size,
-		Bitrate: bitrate,
-		Quality: quality,
-	}, nil
-}
-
-// resolveHLSToMP4 fetches an HLS m3u8 manifest and resolves the underlying mp4 segment URL.
-// Apple Music HLS playlists reference a single mp4 file with byte-range segments.
-func (c *Client) resolveHLSToMP4(ctx context.Context, m3u8URL string) (mp4URL string, size int64, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m3u8URL, nil)
-	if err != nil {
-		return "", 0, err
-	}
-	req.Header.Set("User-Agent", appleMusicUA)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", 0, err
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024))
-	if err != nil {
-		return "", 0, err
-	}
-
-	m3u8Content := string(body)
-	baseURL := m3u8URL[:strings.LastIndex(m3u8URL, "/")+1]
-
-	// Find the mp4 segment filename (non-comment line ending in .mp4).
-	var mp4Name string
-	for line := range strings.SplitSeq(m3u8Content, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if strings.HasSuffix(line, ".mp4") || strings.HasSuffix(line, ".m4a") || strings.HasSuffix(line, ".m4s") {
-			mp4Name = line
-			break
-		}
-	}
-	if mp4Name == "" {
-		return "", 0, fmt.Errorf("no mp4 segment found in m3u8")
-	}
-
-	// Build absolute URL.
-	if strings.HasPrefix(mp4Name, "http") {
-		mp4URL = mp4Name
-	} else {
-		mp4URL = baseURL + mp4Name
-	}
-
-	// Get the file size via HEAD request.
-	headReq, err := http.NewRequestWithContext(ctx, http.MethodHead, mp4URL, nil)
-	if err != nil {
-		return mp4URL, 0, nil
-	}
-	headReq.Header.Set("User-Agent", appleMusicUA)
-
-	headResp, err := c.httpClient.Do(headReq)
-	if err != nil {
-		return mp4URL, 0, nil
-	}
-	headResp.Body.Close()
-
-	if cl := headResp.Header.Get("Content-Length"); cl != "" {
-		size, _ = strconv.ParseInt(cl, 10, 64)
-	}
-
-	return mp4URL, size, nil
 }
 
 // --- Wrapper Decryption ---
@@ -1022,15 +766,11 @@ func variantQuality(v enhancedHLSVariant) platform.Quality {
 // enhancedHLSMasterURL fetches the catalog song and returns its enhancedHls
 // master playlist URL (the source of lossless/Hi-Res/Atmos streams).
 func (c *Client) enhancedHLSMasterURL(ctx context.Context, trackID string) (string, error) {
-	reqURL := fmt.Sprintf("%s/v1/catalog/%s/songs/%s?extend=%s&l=%s",
-		appleMusicBaseURL, c.storefront, trackID, appleMusicSongExtensions, c.language)
-	body, err := c.doRequest(ctx, reqURL)
+	storefront, language := c.region(ctx)
+	params := url.Values{"extend": {appleMusicSongExtensions}, "l": {language}}
+	resp, err := c.fetchCatalog(ctx, catalogURL(storefront, "songs/"+url.PathEscape(trackID), params))
 	if err != nil {
 		return "", err
-	}
-	var resp appleMusicResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return "", fmt.Errorf("parse song: %w", err)
 	}
 	if len(resp.Data) == 0 || resp.Data[0].Attributes.ExtendedAssetUrls == nil {
 		return "", fmt.Errorf("no extendedAssetUrls (track may lack lossless entitlement)")
@@ -1116,7 +856,16 @@ func createFile(path string) (*os.File, error) {
 type appleMusicResponse struct {
 	Results *appleMusicSearchResults `json:"results,omitempty"`
 	Data    []appleMusicResource     `json:"data,omitempty"`
+	Next    string                   `json:"next,omitempty"`
+	Meta    *appleMusicMeta          `json:"meta,omitempty"`
 	Errors  []appleMusicError        `json:"errors,omitempty"`
+}
+
+// appleMusicMeta maps each ID of a filter[equivalents] lookup to its matches.
+type appleMusicMeta struct {
+	Filters struct {
+		Equivalents map[string][]appleMusicResource `json:"equivalents"`
+	} `json:"filters"`
 }
 
 type appleMusicSearchResults struct {
@@ -1344,114 +1093,4 @@ func maxInt(a, b int) int {
 		return a
 	}
 	return b
-}
-
-// --- TTML to LRC ---
-
-// ttmlDoc represents a minimal TTML document structure.
-type ttmlDoc struct {
-	XMLName xml.Name  `xml:"tt"`
-	Body    *ttmlBody `xml:"body"`
-}
-
-type ttmlBody struct {
-	Divs []ttmlDiv `xml:"div"`
-}
-
-type ttmlDiv struct {
-	Paragraphs []ttmlP `xml:"p"`
-}
-
-type ttmlP struct {
-	Begin string     `xml:"begin,attr"`
-	End   string     `xml:"end,attr"`
-	Text  string     `xml:",chardata"`
-	Spans []ttmlSpan `xml:"span"`
-}
-
-type ttmlSpan struct {
-	Text string `xml:",chardata"`
-}
-
-func parseTTMLToLRC(ttml string) string {
-	var doc ttmlDoc
-	if err := xml.Unmarshal([]byte(ttml), &doc); err != nil {
-		// If parsing fails, return raw TTML as plain text fallback.
-		return ttml
-	}
-
-	if doc.Body == nil {
-		return ""
-	}
-
-	var lines []string
-	for _, div := range doc.Body.Divs {
-		for _, p := range div.Paragraphs {
-			text := p.Text
-			if text == "" {
-				var parts []string
-				for _, span := range p.Spans {
-					if t := strings.TrimSpace(span.Text); t != "" {
-						parts = append(parts, t)
-					}
-				}
-				text = strings.Join(parts, "")
-			}
-			text = strings.TrimSpace(text)
-			if text == "" {
-				continue
-			}
-
-			if p.Begin != "" {
-				millis := parseTimeToMillis(p.Begin)
-				min := millis / 60000
-				sec := (millis % 60000) / 1000
-				cs := (millis % 1000) / 10
-				lines = append(lines, fmt.Sprintf("[%02d:%02d.%02d]%s", min, sec, cs, text))
-			} else {
-				lines = append(lines, text)
-			}
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
-func parseTimeToMillis(timeStr string) int64 {
-	timeStr = strings.TrimSpace(timeStr)
-	if timeStr == "" {
-		return 0
-	}
-	parts := strings.Split(timeStr, ":")
-	var hours, minutes int64
-	var secStr string
-
-	switch len(parts) {
-	case 3: // HH:MM:SS.mmm
-		hours, _ = strconv.ParseInt(parts[0], 10, 64)
-		minutes, _ = strconv.ParseInt(parts[1], 10, 64)
-		secStr = parts[2]
-	case 2: // MM:SS.mmm or M:SS.mmm
-		minutes, _ = strconv.ParseInt(parts[0], 10, 64)
-		secStr = parts[1]
-	case 1: // SS.mmm (plain seconds, common in Apple Music TTML)
-		secStr = parts[0]
-	default:
-		return 0
-	}
-
-	secParts := strings.Split(secStr, ".")
-	seconds, _ := strconv.ParseInt(secParts[0], 10, 64)
-	var millis int64
-	if len(secParts) > 1 {
-		ms := secParts[1]
-		// Normalize to 3 digits.
-		for len(ms) < 3 {
-			ms += "0"
-		}
-		if len(ms) > 3 {
-			ms = ms[:3]
-		}
-		millis, _ = strconv.ParseInt(ms, 10, 64)
-	}
-	return (hours*3600+minutes*60+seconds)*1000 + millis
 }

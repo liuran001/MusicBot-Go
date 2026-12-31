@@ -2,6 +2,7 @@ package lyric
 
 import (
 	"encoding/xml"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -158,6 +159,33 @@ func ttmlToTokenTrack(input string) string {
 			sb.WriteString(w.Text + "(" + itoa(w.Start) + "," + itoa(max0(w.End-w.Start)) + ")")
 		}
 		lines = append(lines, sb.String())
+	}
+	return strings.Join(lines, "\n")
+}
+
+// TTMLToLRC renders the main vocals of each paragraph as one LRC line, with the
+// spaces between word spans kept. Untimed paragraphs stay plain text.
+func TTMLToLRC(input string) string {
+	var lines []string
+	for _, p := range ttmlParagraphs(input) {
+		start, end := ttmlInterval(p, 0, 0)
+		var words []tokenWord
+		ttmlWords(p, start, end, &words)
+		var sb strings.Builder
+		for _, w := range words {
+			sb.WriteString(w.Text)
+		}
+		text := strings.TrimSpace(sb.String())
+		if text == "" {
+			continue
+		}
+		if p.Begin == "" {
+			start = words[0].Start
+		}
+		if p.Begin != "" || start > 0 {
+			text = fmt.Sprintf("[%02d:%02d.%02d]%s", start/60000, start%60000/1000, start%1000/10, text)
+		}
+		lines = append(lines, text)
 	}
 	return strings.Join(lines, "\n")
 }

@@ -124,12 +124,30 @@ func TestLocalizedMetadataKeepsExistingNamesAndArtistIdentity(t *testing.T) {
 	}
 }
 
+func TestTrackListLocalizationIsBatched(t *testing.T) {
+	calls := 0
+	p := localizationPlatform(t, `{"data":[
+		{"id":"cn-1","attributes":{"name":"晴天","artistName":"周杰伦","isrc":"i1"}},
+		{"id":"cn-2","attributes":{"name":"别的歌","artistName":"别人","isrc":"other"}}],
+		"meta":{"filters":{"equivalents":{"1":[{"id":"cn-1"}],"2":[{"id":"cn-2"}],"3":[]}}}}`, 200, func(r *http.Request) {
+		calls++
+		if got := r.URL.Query().Get("filter[equivalents]"); got != "1,2,3" {
+			t.Errorf("equivalents = %q", got)
+		}
+	})
+	tracks := []platform.Track{{ID: "1", Title: "Sunny Day", ISRC: "i1"}, {ID: "2", Title: "Second", ISRC: "i2"}, {ID: "3", Title: "Third"}}
+	p.localizeTrackList(metadataContext("zh"), tracks)
+	if calls != 1 || tracks[0].ID != "1" || tracks[0].Title != "晴天" || tracks[1].Title != "Second" || tracks[2].Title != "Third" {
+		t.Fatalf("calls=%d tracks=%+v", calls, tracks)
+	}
+}
+
 func TestMetadataLanguageDoesNotChangeLyricsRequest(t *testing.T) {
 	c := NewClient("account-token", "tr", "en-GB", time.Second, nil)
 	c.developerToken = "developer-token"
-	c.storefrontDetected = true
+	c.storefrontToken = "account-token"
 	c.httpClient.Transport = localizationTransport(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path != "/v1/catalog/tr/songs/id/lyrics" || r.URL.Query().Get("l") != "en-GB" {
+		if r.URL.Path != "/v1/catalog/tr/songs/id/syllable-lyrics" || r.URL.Query().Get("l") != "en-GB" {
 			t.Fatalf("lyrics moved out of account locale: %s", r.URL)
 		}
 		if r.Header.Get("media-user-token") != "account-token" || !strings.Contains(r.Header.Get("Cookie"), "media-user-token=account-token") {

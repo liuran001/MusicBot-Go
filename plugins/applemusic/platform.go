@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/liuran001/MusicBot-Go/bot/lyric"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
 )
 
@@ -88,7 +89,7 @@ func (p *AppleMusicPlatform) GetLyrics(ctx context.Context, trackID string) (*pl
 	if err != nil {
 		return nil, err
 	}
-	plain := parseTTMLToLRC(ttml)
+	plain := lyric.TTMLToLRC(ttml)
 	if strings.TrimSpace(plain) == "" {
 		return nil, platform.NewUnavailableError("applemusic", "lyrics", trackID)
 	}

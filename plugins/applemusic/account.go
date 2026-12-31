@@ -2,6 +2,8 @@ package applemusic
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -20,7 +22,7 @@ func (a *AppleMusicPlatform) ShowLanguage(ctx context.Context) (string, error) {
 	if a == nil || a.client == nil {
 		return "Apple Music 插件未初始化", nil
 	}
-	info, err := a.client.fetchStorefrontInfo(ctx)
+	info, err := a.client.fetchStorefrontInfo(ctx, a.client.userToken(ctx))
 	if err != nil {
 		return fmt.Sprintf("🍎 Apple Music 语言\n- 当前 Storefront: %s\n- 当前语言: %s\n- 获取支持语言失败: %v",
 			a.client.CurrentStorefront(), a.client.CurrentLanguage(), err), nil
@@ -70,28 +72,22 @@ func (a *AppleMusicPlatform) AccountStatus(ctx context.Context) (platform.Accoun
 
 	token := a.client.MediaUserToken()
 	if strings.TrimSpace(token) == "" {
-		status.Summary = "- 状态: 未配置 media-user-token\n- Storefront: " + a.client.storefront + "\n- Language: " + a.client.language
+		status.Summary = "- 状态: 未配置 media-user-token\n- Storefront: " + a.client.CurrentStorefront() + "\n- Language: " + a.client.CurrentLanguage()
 		return status, nil
 	}
 
 	lines := []string{"- 状态: 已配置 media-user-token"}
 	lines = append(lines, "- Token: "+maskTokenValue(token))
-	lines = append(lines, "- Storefront: "+a.client.storefront)
-	lines = append(lines, "- Language: "+a.client.language)
+	lines = append(lines, "- Storefront: "+a.client.CurrentStorefront())
+	lines = append(lines, "- Language: "+a.client.CurrentLanguage())
 
-	// Try a test search to verify the token works
 	probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	results, err := a.client.Search(probeCtx, "test", 1)
-	if err == nil && len(results) > 0 {
+	info, err := a.client.fetchStorefrontInfo(probeCtx, token)
+	if err == nil {
 		status.LoggedIn = true
-		lines = append(lines, "- 验证: Token 有效（搜索测试通过）")
-	} else if err != nil {
-		lines = append(lines, "- 验证: Token 可能无效（"+err.Error()+"）")
-	} else {
-		status.LoggedIn = true
-		lines = append(lines, "- 验证: Token 可用（搜索无结果但接口正常）")
 	}
+	lines = append(lines, "- 验证: "+tokenCheckText(info, err))
 
 	status.Summary = strings.Join(lines, "\n")
 	return status, nil
@@ -102,31 +98,29 @@ func (a *AppleMusicPlatform) ImportCookie(ctx context.Context, raw string) (plat
 		return platform.CookieImportResult{}, fmt.Errorf("applemusic client unavailable")
 	}
 
-	raw = normalizeMediaUserToken(raw)
-	if raw == "" {
-		return platform.CookieImportResult{}, fmt.Errorf("media-user-token empty")
+	token := normalizeMediaUserToken(raw)
+	if token == "" {
+		return platform.CookieImportResult{}, fmt.Errorf("没有找到 media-user-token，请提供令牌、包含它的 Cookie，或带 musicToken 的 JSON 会话备份")
 	}
 
-	a.client.SetMediaUserToken(raw)
-	if err := a.client.persistToken(raw); err != nil {
-		return platform.CookieImportResult{}, err
-	}
-
-	// Verify the token works
+	// Catalog searches succeed even with an invalid token, so ask the account.
 	verifyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	results, err := a.client.Search(verifyCtx, "test", 1)
-
-	message := "Apple Music media-user-token 已更新"
-	if err != nil {
-		message += "\n验证失败: " + err.Error()
-	} else if len(results) > 0 {
-		message += "\n验证通过: 搜索测试成功"
-	} else {
-		message += "\n验证通过: 接口可访问"
+	info, err := a.client.fetchStorefrontInfo(verifyCtx, token)
+	if errors.Is(err, platform.ErrAuthRequired) {
+		return platform.CookieImportResult{}, fmt.Errorf("media-user-token 无效或已过期，原有登录未改动")
 	}
-
-	return platform.CookieImportResult{Updated: true, Message: message}, nil
+	if err := a.client.persistToken(token); err != nil {
+		return platform.CookieImportResult{}, err
+	}
+	a.client.SetMediaUserToken(token)
+	if info != nil {
+		a.client.applyStorefront(token, info)
+	}
+	return platform.CookieImportResult{
+		Updated: true,
+		Message: "Apple Music media-user-token 已更新\n" + tokenCheckText(info, err),
+	}, nil
 }
 
 func (a *AppleMusicPlatform) CheckCookie(ctx context.Context) (platform.CookieCheckResult, error) {
@@ -141,14 +135,19 @@ func (a *AppleMusicPlatform) CheckCookie(ctx context.Context) (platform.CookieCh
 
 	checkCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	results, err := a.client.Search(checkCtx, "test", 1)
-	if err != nil {
-		return platform.CookieCheckResult{OK: false, Message: fmt.Sprintf("Apple Music 搜索校验失败: %v", err)}, nil
+	info, err := a.client.fetchStorefrontInfo(checkCtx, token)
+	return platform.CookieCheckResult{OK: err == nil, Message: "Apple Music " + tokenCheckText(info, err)}, nil
+}
+
+func tokenCheckText(info *storefrontInfo, err error) string {
+	switch {
+	case err == nil:
+		return fmt.Sprintf("Token 有效（账号地区: %s）", strings.ToUpper(info.ID))
+	case errors.Is(err, platform.ErrAuthRequired):
+		return "Token 无效或已过期"
+	default:
+		return fmt.Sprintf("暂时无法验证 Token（%v）", err)
 	}
-	if len(results) > 0 {
-		return platform.CookieCheckResult{OK: true, Message: "Apple Music Token 有效（搜索测试通过）"}, nil
-	}
-	return platform.CookieCheckResult{OK: true, Message: "Apple Music Token 可用（接口可访问）"}, nil
 }
 
 // Client helpers for account management
@@ -157,14 +156,24 @@ func (c *Client) MediaUserToken() string {
 	if c == nil {
 		return ""
 	}
-	return strings.TrimSpace(c.mediaUserToken)
+	c.accountMu.RLock()
+	defer c.accountMu.RUnlock()
+	return c.mediaUserToken
+}
+
+// userToken returns the token for catalog and account requests.
+func (c *Client) userToken(context.Context) string {
+	return c.MediaUserToken()
 }
 
 func (c *Client) SetMediaUserToken(token string) {
 	if c == nil {
 		return
 	}
-	c.mediaUserToken = normalizeMediaUserToken(token)
+	token = normalizeMediaUserToken(token)
+	c.accountMu.Lock()
+	defer c.accountMu.Unlock()
+	c.mediaUserToken = token
 }
 
 func (c *Client) persistToken(token string) error {
@@ -177,10 +186,33 @@ func (c *Client) persistToken(token string) error {
 	return c.persistFunc(map[string]string{"media_user_token": normalizeMediaUserToken(token)})
 }
 
+// normalizeMediaUserToken extracts the token from what an admin may paste: the
+// token itself, a Cookie string that contains it, or a JSON session backup. Only
+// the music token is taken from a backup; its FairPlay state belongs to the
+// exporting device.
 func normalizeMediaUserToken(raw string) string {
-	raw = strings.TrimSpace(raw)
-	raw = strings.Trim(raw, "`\"'")
-	raw = strings.TrimSpace(raw)
+	raw = strings.TrimSpace(strings.Trim(strings.TrimSpace(raw), "`\"'"))
+	if strings.HasPrefix(raw, "{") {
+		var session struct {
+			MusicToken string `json:"musicToken"`
+		}
+		if json.Unmarshal([]byte(raw), &session) != nil {
+			return ""
+		}
+		return strings.TrimSpace(session.MusicToken)
+	}
+	if len(raw) >= 7 && strings.EqualFold(raw[:7], "cookie:") {
+		raw = strings.TrimSpace(raw[7:])
+	}
+	for part := range strings.SplitSeq(raw, ";") {
+		name, value, found := strings.Cut(part, "=")
+		if found && strings.EqualFold(strings.TrimSpace(name), "media-user-token") {
+			return strings.Trim(strings.TrimSpace(value), `"`)
+		}
+	}
+	if strings.ContainsAny(raw, "; \t\r\n") {
+		return ""
+	}
 	return raw
 }
 
