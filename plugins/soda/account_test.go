@@ -373,11 +373,7 @@ func TestLoginStaysOnDesktopRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, _ := http.NewRequest(http.MethodGet, info.URL, nil)
-	for name, value := range info.Headers {
-		req.Header.Set(name, value)
-	}
-	if _, err := client.readMedia(req); err != nil {
+	if _, err := client.fetchMedia(ctx, info, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"/api/luna/v1/platform/search/", "/luna/search/track", "/luna/playlist/detail", "/luna/h5/seo_track", "/a"} {

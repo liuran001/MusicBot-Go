@@ -1,13 +1,11 @@
 package soda
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -136,31 +134,5 @@ func TestMediaPlayerNeverServesClips(t *testing.T) {
 				t.Fatalf("got %+v, %v, want ErrIncompleteAudio", info, err)
 			}
 		})
-	}
-}
-
-func TestReadMediaTimesOutOnSilenceOnly(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		for i := 0; i < 6; i++ {
-			_, _ = w.Write(bytes.Repeat([]byte("x"), 10))
-			w.(http.Flusher).Flush()
-			if r.URL.Path == "/dead" {
-				<-r.Context().Done()
-				return
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-	}))
-	defer server.Close()
-	client := &Client{httpClient: &http.Client{Timeout: 300 * time.Millisecond}}
-	read := func(path string) ([]byte, error) {
-		req, _ := http.NewRequest(http.MethodGet, server.URL+path, nil)
-		return client.readMedia(req)
-	}
-	if data, err := read("/slow"); err != nil || len(data) != 60 {
-		t.Fatalf("slow but steady download: %d bytes, %v", len(data), err)
-	}
-	if _, err := read("/dead"); !errors.Is(err, errSodaDownloadStalled) {
-		t.Fatalf("dead node error = %v", err)
 	}
 }

@@ -629,7 +629,7 @@ func (c *Client) DownloadAndDecrypt(ctx context.Context, info *platform.Download
 	if c != nil && c.logger != nil {
 		c.logger.Debug("soda: download begin", "format", info.Format, "url", redactSodaURL(info.URL))
 	}
-	encryptedData, err := c.fetchMedia(ctx, append([]string{info.URL}, info.CandidateURLs...), info.Headers, info.Size, progress)
+	encryptedData, err := c.fetchMedia(ctx, info, progress)
 	if err != nil {
 		return 0, err
 	}

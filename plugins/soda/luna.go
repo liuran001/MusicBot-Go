@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/liuran001/MusicBot-Go/bot/download"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
 )
 
@@ -440,52 +440,28 @@ func sodaMediaHeaders(playAuth string) map[string]string {
 	}
 }
 
-var errSodaDownloadStalled = errors.New("soda: media server stopped responding")
-
-// readMedia downloads a whole media file. The client timeout limits how long the
-// server may stay silent, not the transfer: a FLAC file does not fit in the 15 s
-// that suit an API call, and a dead CDN node must still give way to the backup.
-func (c *Client) readMedia(req *http.Request) ([]byte, error) {
-	client := *c.httpClient
-	idle := client.Timeout
-	if idle <= 0 {
-		idle = 15 * time.Second
-	}
-	client.Timeout = 0
-	ctx, cancel := context.WithCancelCause(req.Context())
-	defer cancel(nil)
-	timer := time.AfterFunc(idle, func() { cancel(errSodaDownloadStalled) })
-	defer timer.Stop()
-	failure := func(err error) error {
-		if errors.Is(context.Cause(ctx), errSodaDownloadStalled) {
-			return errSodaDownloadStalled
+// sodaMediaSource leaves out the headers that only carry data between our own
+// functions. The two addresses of a file differ a lot in speed, so both are used
+// from the start.
+func sodaMediaSource(client *http.Client, info *platform.DownloadInfo) download.Source {
+	headers := make(map[string]string, len(info.Headers))
+	for name, value := range info.Headers {
+		if !strings.EqualFold(name, "X-Soda-Play-Auth") && !strings.EqualFold(name, "X-Soda-Container") {
+			headers[name] = value
 		}
-		return redactSodaRequestError(err)
 	}
-	resp, err := client.Do(req.WithContext(ctx))
-	if err != nil {
-		return nil, failure(err)
+	return download.Source{
+		Client:  client,
+		URLs:    append([]string{info.URL}, info.CandidateURLs...),
+		Headers: headers,
+		Size:    info.Size,
+		Spread:  true,
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download failed with status %d", resp.StatusCode)
-	}
-	data, err := io.ReadAll(&sodaProgressReader{reader: resp.Body, onData: func() { timer.Reset(idle) }})
-	if err != nil {
-		return nil, failure(err)
-	}
-	return data, nil
 }
 
-type sodaProgressReader struct {
-	reader io.Reader
-	onData func()
-}
-
-func (r *sodaProgressReader) Read(p []byte) (int, error) {
-	n, err := r.reader.Read(p)
-	if n > 0 {
-		r.onData()
-	}
-	return n, err
+// fetchMedia downloads the encrypted media file into memory.
+func (c *Client) fetchMedia(ctx context.Context, info *platform.DownloadInfo, progress func(written, total int64)) ([]byte, error) {
+	client, closeIdle := download.SeparateConnections(c.httpClient)
+	defer closeIdle()
+	return sodaMediaSource(client, info).Bytes(ctx, progress)
 }
