@@ -3,6 +3,7 @@ package download
 import (
 	"bytes"
 	"context"
+	"io"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
@@ -200,5 +201,29 @@ func TestSlowProgressDoesNotHoldUpDownload(t *testing.T) {
 	}
 	if len(reports) == 0 || len(reports) > 2 || reports[len(reports)-1] != 100 {
 		t.Fatalf("reports = %v", reports)
+	}
+}
+
+// Callers create a scratch file, keep it open and read it after the download. It
+// must stay the same file when the server refuses ranges and the download starts
+// over (only Unix can tell: Windows does not delete an open file).
+func TestToFileKeepsOpenFileWhenStartingOver(t *testing.T) {
+	want := bytes.Repeat([]byte("whole"), 1000)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(want)
+	}))
+	defer server.Close()
+	file, err := os.Create(filepath.Join(t.TempDir(), "scratch"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	info := &platform.DownloadInfo{URL: server.URL, Size: int64(len(want))}
+	if _, err := ToFile(context.Background(), server.Client(), info, file.Name(), nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(file)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("open file holds %d bytes, err = %v", len(got), err)
 	}
 }

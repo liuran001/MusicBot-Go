@@ -67,8 +67,12 @@ func (md *MultipartDownloader) Download(ctx context.Context, rawURL string, info
 func (md *MultipartDownloader) download(ctx context.Context, urls []string, info *platform.DownloadInfo, destPath string, progress ProgressFunc, rounds int) (int64, int, error) {
 	written, served, err := md.downloadParts(ctx, urls, info, destPath, progress)
 	// Sources that set MaxChunkSize reject anything but bounded ranges.
-	if err == nil || info.MaxChunkSize > 0 || !errors.Is(err, errRangeNotSupported) && !isRejection(err) {
-		return written, served, err
+	if err == nil {
+		return written, served, nil
+	}
+	if info.MaxChunkSize > 0 || !errors.Is(err, errRangeNotSupported) && !isRejection(err) {
+		_ = os.Remove(destPath)
+		return 0, 0, err
 	}
 	return md.downloadWhole(ctx, urls, info, destPath, progress, rounds)
 }
@@ -122,8 +126,10 @@ func (md *MultipartDownloader) downloadParts(ctx context.Context, urls []string,
 	return size, served, nil
 }
 
-// createFile leaves nothing behind on failure: a file full of holes could be
-// mistaken for a complete track.
+// createFile empties the file at path, or creates it, and fills it. A failed
+// attempt leaves the file in place for the next one: the caller may have it open
+// already and has to see what the attempt that succeeds writes. Whoever gives up
+// removes it, because a file full of holes could be mistaken for a complete track.
 func createFile(path string, fill func(file *os.File) error) error {
 	file, err := os.Create(path)
 	if err != nil {
@@ -132,9 +138,6 @@ func createFile(path string, fill func(file *os.File) error) error {
 	err = fill(file)
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
-	}
-	if err != nil {
-		_ = os.Remove(path)
 	}
 	return err
 }
@@ -205,7 +208,12 @@ func (md *MultipartDownloader) probeRangeSize(ctx context.Context, rawURL string
 
 // downloadWhole requests the file in one piece, from each address in turn and
 // for the given number of rounds.
-func (md *MultipartDownloader) downloadWhole(ctx context.Context, urls []string, info *platform.DownloadInfo, destPath string, progress ProgressFunc, rounds int) (int64, int, error) {
+func (md *MultipartDownloader) downloadWhole(ctx context.Context, urls []string, info *platform.DownloadInfo, destPath string, progress ProgressFunc, rounds int) (_ int64, _ int, err error) {
+	defer func() {
+		if err != nil {
+			_ = os.Remove(destPath)
+		}
+	}()
 	var lastErr error
 	for round := range max(rounds, 1) {
 		if round > 0 {
