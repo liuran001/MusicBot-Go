@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/liuran001/MusicBot-Go/bot/platform"
 	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
@@ -60,7 +61,7 @@ func (m *URLMatcher) MatchPlaylistURL(rawURL string) (playlistID string, matched
 	}
 	pathValue := strings.Trim(parsed.Path, "/")
 	if match := sodaAlbumPathPattern.FindStringSubmatch(pathValue); len(match) == 2 {
-		if encoded := encodeAlbumCollectionID(match[1]); encoded != "" {
+		if encoded := platform.EncodeAlbumCollectionID(match[1]); encoded != "" {
 			return encoded, true
 		}
 	}
@@ -71,7 +72,7 @@ func (m *URLMatcher) MatchPlaylistURL(rawURL string) (playlistID string, matched
 	}
 	query := parsed.Query()
 	if albumID := strings.TrimSpace(util.FirstNonEmpty(query.Get("album_id"), query.Get("albumId"))); isNumericSodaID(albumID) {
-		if encoded := encodeAlbumCollectionID(albumID); encoded != "" {
+		if encoded := platform.EncodeAlbumCollectionID(albumID); encoded != "" {
 			return encoded, true
 		}
 	}
@@ -153,7 +154,7 @@ func matchSodaFragment(fragment string, track bool) (string, bool) {
 	if strings.Contains(pathPart, "album") {
 		id := strings.TrimSpace(util.FirstNonEmpty(query.Get("album_id"), query.Get("albumId"), query.Get("id")))
 		if isNumericSodaID(id) {
-			return encodeAlbumCollectionID(id), true
+			return platform.EncodeAlbumCollectionID(id), true
 		}
 	}
 	return "", false

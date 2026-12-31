@@ -60,11 +60,11 @@ func albumPageServer(t *testing.T, albumID string, total int) (*Client, *atomic.
 }
 
 func TestCollectionIDRoundTrip(t *testing.T) {
-	if got := encodeAlbumCollectionID("1293"); got != "album:1293" {
-		t.Fatalf("encodeAlbumCollectionID() = %q", got)
+	if got := platform.EncodeAlbumCollectionID("1293"); got != "album:1293" {
+		t.Fatalf("platform.EncodeAlbumCollectionID() = %q", got)
 	}
-	if got := encodeAlbumCollectionID("  "); got != "" {
-		t.Errorf("encodeAlbumCollectionID(blank) = %q, want empty", got)
+	if got := platform.EncodeAlbumCollectionID("  "); got != "" {
+		t.Errorf("platform.EncodeAlbumCollectionID(blank) = %q, want empty", got)
 	}
 
 	tests := []struct{ raw, kind, id string }{

@@ -80,11 +80,11 @@ func TestURLMatcherMatchArtistURL(t *testing.T) {
 }
 
 func TestCollectionIDRoundTrip(t *testing.T) {
-	encoded := encodeAlbumCollectionID("123456789")
+	encoded := platform.EncodeAlbumCollectionID("123456789")
 	if encoded != "album:123456789" {
-		t.Fatalf("encodeAlbumCollectionID() = %q", encoded)
+		t.Fatalf("platform.EncodeAlbumCollectionID() = %q", encoded)
 	}
-	isAlbum, raw := parseCollectionID(encoded)
+	isAlbum, raw := platform.ParseAlbumCollectionID(encoded)
 	if !isAlbum || raw != "123456789" {
 		t.Fatalf("parseCollectionID() = (%v,%q)", isAlbum, raw)
 	}
@@ -255,7 +255,7 @@ func TestAlbumCollectionPlaylistUsesAlbumDescription(t *testing.T) {
 
 	s := &SodaPlatform{client: newSodaTestClient(server.URL)}
 	ctx := platform.WithPlaylistLimit(context.Background(), 1)
-	playlist, err := s.GetPlaylist(ctx, encodeAlbumCollectionID("123"))
+	playlist, err := s.GetPlaylist(ctx, platform.EncodeAlbumCollectionID("123"))
 	if err != nil {
 		t.Fatalf("GetPlaylist() error = %v", err)
 	}

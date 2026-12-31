@@ -3,6 +3,8 @@ package kuwo
 import (
 	"strings"
 	"testing"
+
+	"github.com/liuran001/MusicBot-Go/bot/platform"
 )
 
 func TestSuppliedMobileShareRoutes(t *testing.T) {
@@ -33,7 +35,7 @@ func TestSuppliedMobileShareRoutes(t *testing.T) {
 				if tc.want[:9] == "playlist:" && id == tc.want[9:] {
 					return
 				}
-				if tc.want[:6] == "album:" && id == encodeAlbumCollectionID(tc.want[6:]) {
+				if tc.want[:6] == "album:" && id == platform.EncodeAlbumCollectionID(tc.want[6:]) {
 					return
 				}
 			}

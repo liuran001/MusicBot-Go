@@ -112,7 +112,7 @@ func (c *Client) GetAlbumPlaylist(
 		return nil, platform.NewNotFoundError("kuwo", "album", albumID)
 	}
 	return &platform.Playlist{
-		ID:          encodeAlbumCollectionID(albumID),
+		ID:          platform.EncodeAlbumCollectionID(albumID),
 		Platform:    "kuwo",
 		Title:       title,
 		Description: cleanUpstreamText(scalarText(first.AlbumInfo)),

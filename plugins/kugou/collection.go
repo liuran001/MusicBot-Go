@@ -1,19 +1,14 @@
 package kugou
 
-import "strings"
+import (
+	"strings"
 
-const (
-	albumCollectionPrefix       = "album:"
-	playlistURLCollectionPrefix = "playlisturl:"
+	"github.com/liuran001/MusicBot-Go/bot/platform"
 )
 
-func encodeAlbumCollectionID(albumID string) string {
-	albumID = strings.TrimSpace(albumID)
-	if albumID == "" {
-		return ""
-	}
-	return albumCollectionPrefix + albumID
-}
+const (
+	playlistURLCollectionPrefix = "playlisturl:"
+)
 
 func encodePlaylistURLCollectionID(rawURL string) string {
 	rawURL = strings.TrimSpace(rawURL)
@@ -28,8 +23,8 @@ func parseCollectionID(rawID string) (kind, id string) {
 	if rawID == "" {
 		return "", ""
 	}
-	if strings.HasPrefix(rawID, albumCollectionPrefix) {
-		return "album", strings.TrimSpace(strings.TrimPrefix(rawID, albumCollectionPrefix))
+	if strings.HasPrefix(rawID, platform.AlbumCollectionPrefix) {
+		return "album", strings.TrimSpace(strings.TrimPrefix(rawID, platform.AlbumCollectionPrefix))
 	}
 	if strings.HasPrefix(rawID, playlistURLCollectionPrefix) {
 		return "playlist_url", strings.TrimSpace(strings.TrimPrefix(rawID, playlistURLCollectionPrefix))

@@ -1069,71 +1069,11 @@ func (c *Client) postJSONRaw(ctx context.Context, endpoint string, body []byte) 
 }
 
 func (c *Client) postJSONRawWithCookie(ctx context.Context, endpoint string, body []byte, includeCookie bool) ([]byte, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	for key, values := range c.headers {
-		for _, value := range values {
-			req.Header.Add(key, value)
-		}
-	}
-	if includeCookie {
-		cookie := c.Cookie()
-		if cookie != "" {
-			req.Header.Set("Cookie", cookie)
-		}
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	bodyBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	if err := httpError(resp.StatusCode, "qqmusic", bodyBytes); err != nil {
-		return nil, err
-	}
-	return bodyBytes, nil
+	return c.send(ctx, http.MethodPost, endpoint, body, c.headers, includeCookie)
 }
 
 func (c *Client) postRawWithHeaders(ctx context.Context, endpoint string, body []byte, headers http.Header, includeCookie bool) ([]byte, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	for key, values := range headers {
-		for _, value := range values {
-			req.Header.Add(key, value)
-		}
-	}
-	if includeCookie {
-		cookie := c.Cookie()
-		if cookie != "" {
-			req.Header.Set("Cookie", cookie)
-		}
-	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	bodyBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	if err := httpError(resp.StatusCode, "qqmusic", bodyBytes); err != nil {
-		return nil, err
-	}
-	return bodyBytes, nil
+	return c.send(ctx, http.MethodPost, endpoint, body, headers, includeCookie)
 }
 
 func (c *Client) get(ctx context.Context, endpoint string) ([]byte, error) {
@@ -1145,21 +1085,25 @@ func (c *Client) getNoCookie(ctx context.Context, endpoint string) ([]byte, erro
 }
 
 func (c *Client) getWithCookie(ctx context.Context, endpoint string, includeCookie bool) ([]byte, error) {
+	return c.send(ctx, http.MethodGet, endpoint, nil, c.headers, includeCookie)
+}
+
+// send makes one request and returns the body of a successful answer.
+func (c *Client) send(ctx context.Context, method, endpoint string, body []byte, headers http.Header, includeCookie bool) ([]byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
-	for key, values := range c.headers {
+	for key, values := range headers {
 		for _, value := range values {
 			req.Header.Add(key, value)
 		}
 	}
 	if includeCookie {
-		cookie := c.Cookie()
-		if cookie != "" {
+		if cookie := c.Cookie(); cookie != "" {
 			req.Header.Set("Cookie", cookie)
 		}
 	}
@@ -1168,14 +1112,14 @@ func (c *Client) getWithCookie(ctx context.Context, endpoint string, includeCook
 		return nil, err
 	}
 	defer resp.Body.Close()
-	bodyBytes, err := io.ReadAll(resp.Body)
+	answer, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
 	}
-	if err := httpError(resp.StatusCode, "qqmusic", bodyBytes); err != nil {
+	if err := httpError(resp.StatusCode, "qqmusic", answer); err != nil {
 		return nil, err
 	}
-	return bodyBytes, nil
+	return answer, nil
 }
 
 func httpError(status int, platformName string, body []byte) error {

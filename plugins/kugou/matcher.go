@@ -4,6 +4,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/liuran001/MusicBot-Go/bot/platform"
 )
 
 type URLMatcher struct{}
@@ -114,10 +116,10 @@ func (m *URLMatcher) MatchPlaylistURL(rawURL string) (playlistID string, matched
 		return "", false
 	}
 	if matches := kugouAlbumPathPattern.FindStringSubmatch(parsed.Path); len(matches) == 2 {
-		return encodeAlbumCollectionID(matches[1]), true
+		return platform.EncodeAlbumCollectionID(matches[1]), true
 	}
 	if matches := regexp.MustCompile(`^/share/(c_[A-Za-z0-9]+)\.html$`).FindStringSubmatch(parsed.Path); len(matches) == 2 {
-		return encodeAlbumCollectionID(matches[1]), true
+		return platform.EncodeAlbumCollectionID(matches[1]), true
 	}
 	if matches := kugouPlaylistPattern.FindStringSubmatch(trimmed); len(matches) == 2 {
 		return matches[1], true
@@ -137,7 +139,7 @@ func (m *URLMatcher) MatchPlaylistURL(rawURL string) (playlistID string, matched
 	}
 	for _, key := range []string{"albumid", "albumId"} {
 		if value := strings.TrimSpace(query.Get(key)); value != "" && isNumericText(value) {
-			return encodeAlbumCollectionID(value), true
+			return platform.EncodeAlbumCollectionID(value), true
 		}
 	}
 	for _, key := range []string{"specialid", "specialId", "plistid", "listid", "id"} {

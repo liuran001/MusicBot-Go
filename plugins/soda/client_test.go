@@ -184,7 +184,7 @@ func TestClientGetAlbumHonorsOffsetLimitAndTrackCount(t *testing.T) {
 		t.Fatalf("GetAlbum() track album missing: %+v", tracks[0].Album)
 	}
 	playlist := &platform.Playlist{
-		ID:          encodeAlbumCollectionID("ab1"),
+		ID:          platform.EncodeAlbumCollectionID("ab1"),
 		Platform:    "soda",
 		Title:       album.Title,
 		Description: util.FirstNonEmpty(album.Description, "专辑"),

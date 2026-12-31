@@ -7,8 +7,8 @@ import (
 )
 
 func TestCollectionIDHelpers(t *testing.T) {
-	if got := encodeAlbumCollectionID("979856"); got != "album:979856" {
-		t.Fatalf("encodeAlbumCollectionID()=%q", got)
+	if got := platform.EncodeAlbumCollectionID("979856"); got != "album:979856" {
+		t.Fatalf("platform.EncodeAlbumCollectionID()=%q", got)
 	}
 	if got := encodePlaylistURLCollectionID("https://www.kugou.com/share/zlist.html?id=1"); got != "playlisturl:https://www.kugou.com/share/zlist.html?id=1" {
 		t.Fatalf("encodePlaylistURLCollectionID()=%q", got)

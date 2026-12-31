@@ -4,6 +4,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/liuran001/MusicBot-Go/bot/platform"
 )
 
 var (
@@ -53,7 +55,7 @@ func (m *URLMatcher) MatchPlaylistURL(rawURL string) (playlistID string, matched
 	// Albums reuse the playlist entry point so an album link expands into its
 	// tracks; the prefix keeps the two ID spaces apart.
 	if id, ok := pathID(parsed.Path, "/album_detail/"); ok {
-		return encodeAlbumCollectionID(id), true
+		return platform.EncodeAlbumCollectionID(id), true
 	}
 	if parsed.Path == "/web/inventory/share" && parsed.Query().Get("type") == "2016" {
 		if id := parsed.Query().Get("pid"); kuwoIDPattern.MatchString(id) {
@@ -69,17 +71,17 @@ func (m *URLMatcher) MatchPlaylistURL(rawURL string) (playlistID string, matched
 		}
 	}
 	if id := parsed.Query().Get("albumid"); kuwoIDPattern.MatchString(id) {
-		return encodeAlbumCollectionID(id), true
+		return platform.EncodeAlbumCollectionID(id), true
 	}
 	for _, prefix := range []string{"/album_detail/", "/newh5app/album_detail/"} {
 		if id, ok := pathID(parsed.Path, prefix); ok {
-			return encodeAlbumCollectionID(id), true
+			return platform.EncodeAlbumCollectionID(id), true
 		}
 	}
 	for _, path := range []string{"/newh5/album/content", "/newh5/album/2017/content"} {
 		if parsed.Path == path {
 			if id := parsed.Query().Get("albumid"); kuwoIDPattern.MatchString(id) {
-				return encodeAlbumCollectionID(id), true
+				return platform.EncodeAlbumCollectionID(id), true
 			}
 		}
 	}

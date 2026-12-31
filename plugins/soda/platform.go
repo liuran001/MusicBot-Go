@@ -237,7 +237,7 @@ func (s *SodaPlatform) GetAlbum(ctx context.Context, albumID string) (*platform.
 }
 
 func (s *SodaPlatform) GetPlaylist(ctx context.Context, playlistID string) (*platform.Playlist, error) {
-	isAlbum, rawID := parseCollectionID(playlistID)
+	isAlbum, rawID := platform.ParseAlbumCollectionID(playlistID)
 	if isAlbum {
 		album, tracks, err := s.client.GetAlbum(ctx, rawID)
 		if err != nil {
