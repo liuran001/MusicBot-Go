@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -317,7 +318,7 @@ func TestDirectFLACDownloaderStripsOnlyKnownTrailerAndCommits(t *testing.T) {
 		if req.Header.Get("User-Agent") == "" || req.Header.Get("Referer") == "" {
 			t.Fatal("media headers missing")
 		}
-		return directFLACResponse(raw), nil
+		return directFLACResponse(req, raw), nil
 	})
 	client := newClientWithEndpoints(time.Second, nil, kuwoEndpoints{})
 	client.downloadHTTPClient = &http.Client{Transport: transport}
@@ -685,7 +686,7 @@ func TestProbeDirectFLACTrailerPreservesTypedRateLimit(t *testing.T) {
 func TestDirectFLACDownloaderRejectsResponseSizeMismatch(t *testing.T) {
 	stream := makeDirectFLACTestStream(t, 4096)
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		response := directFLACResponse(stream)
+		response := directFLACResponse(req, stream)
 		response.ContentLength++
 		return response, nil
 	})
@@ -717,7 +718,7 @@ func TestDirectFLACDownloaderRejectsMissingExpectedHeaderBeforeRequest(t *testin
 	var requests atomic.Int32
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests.Add(1)
-		return directFLACResponse(stream), nil
+		return directFLACResponse(req, stream), nil
 	})
 	client := newClientWithEndpoints(time.Second, nil, kuwoEndpoints{})
 	client.downloadHTTPClient = &http.Client{Transport: transport}
@@ -773,7 +774,7 @@ func TestDirectFLACDownloaderRetriesInterruptedBody(t *testing.T) {
 	stream := makeDirectFLACTestStream(t, 4096)
 	var requests atomic.Int32
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		response := directFLACResponse(stream)
+		response := directFLACResponse(req, stream)
 		if requests.Add(1) == 1 {
 			response.Body = io.NopCloser(&unexpectedEOFReader{
 				data: stream[:len(stream)-1],
@@ -824,7 +825,7 @@ func TestDirectFLACDownloaderCancellationCleansPartialOutput(t *testing.T) {
 	stream := makeDirectFLACTestStream(t, 4096)
 	ctx, cancel := context.WithCancel(context.Background())
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		response := directFLACResponse(stream)
+		response := directFLACResponse(req, stream)
 		response.Body = io.NopCloser(&cancelAfterFirstReader{
 			data:   stream,
 			cancel: cancel,
@@ -896,7 +897,7 @@ func TestDirectFLACDownloaderDoesNotOverwriteExistingDestination(t *testing.T) {
 	var requests atomic.Int32
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests.Add(1)
-		return directFLACResponse(stream), nil
+		return directFLACResponse(req, stream), nil
 	})
 	client := newClientWithEndpoints(time.Second, nil, kuwoEndpoints{})
 	client.downloadHTTPClient = &http.Client{Transport: transport}
@@ -970,42 +971,10 @@ func TestDirectFLACDownloaderRejectsUnsafeRedirectWithoutLeakingURL(t *testing.T
 	assertNoDirectFLACPartFiles(t, filepath.Dir(destination))
 }
 
-func TestDirectFLACHTTPClientBoundsRequestLifetime(t *testing.T) {
-	for _, test := range []struct {
-		name        string
-		baseTimeout time.Duration
-		want        time.Duration
-	}{
-		{
-			name: "unbounded client",
-			want: 20 * time.Minute,
-		},
-		{
-			name:        "shorter client timeout",
-			baseTimeout: 5 * time.Minute,
-			want:        5 * time.Minute,
-		},
-		{
-			name:        "excessive client timeout",
-			baseTimeout: 24 * time.Hour,
-			want:        20 * time.Minute,
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			got := directFLACHTTPClient(&http.Client{
-				Timeout: test.baseTimeout,
-			})
-			if got.Timeout != test.want {
-				t.Fatalf("timeout = %v, want %v", got.Timeout, test.want)
-			}
-		})
-	}
-}
-
 func directFLACTestClient(stream []byte) *Client {
 	client := newClientWithEndpoints(time.Second, nil, kuwoEndpoints{})
 	client.downloadHTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		return directFLACResponse(stream), nil
+		return directFLACResponse(req, stream), nil
 	})}
 	return client
 }
@@ -1170,7 +1139,7 @@ func TestDirectFLACDownloaderRejectsURLChangedSinceProbeBeforeRequest(t *testing
 	client := newClientWithEndpoints(time.Second, nil, kuwoEndpoints{})
 	client.downloadHTTPClient = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests.Add(1)
-		return directFLACResponse(stream), nil
+		return directFLACResponse(req, stream), nil
 	})}
 	destination := filepath.Join(t.TempDir(), "song.flac")
 
@@ -1292,13 +1261,18 @@ func TestDirectFLACDownloaderDoesNotOverwriteDestinationCreatedDuringProgress(t 
 	assertNoDirectFLACPartFiles(t, filepath.Dir(destination))
 }
 
-func directFLACResponse(stream []byte) *http.Response {
-	return &http.Response{
-		StatusCode:    http.StatusOK,
-		Header:        make(http.Header),
-		Body:          io.NopCloser(&chunkReader{data: append([]byte(nil), stream...), chunkSize: 997}),
-		ContentLength: int64(len(stream)),
+func directFLACResponse(req *http.Request, stream []byte) *http.Response {
+	total := len(stream)
+	response := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header)}
+	var start, end int
+	if _, err := fmt.Sscanf(req.Header.Get("Range"), "bytes=%d-%d", &start, &end); err == nil && end < total {
+		response.StatusCode = http.StatusPartialContent
+		response.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, total))
+		stream = stream[start : end+1]
 	}
+	response.Body = io.NopCloser(&chunkReader{data: append([]byte(nil), stream...), chunkSize: 997})
+	response.ContentLength = int64(len(stream))
+	return response
 }
 
 type dataWithEOFReader struct {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -127,10 +128,8 @@ func TestResolvePlayableLosslessUsesDirect2000ContractAndCleansTrailer(t *testin
 					},
 					raw[:42],
 				), nil
-			case "":
-				fullResponse := response(http.StatusOK, nil, raw)
-				fullResponse.ContentLength = int64(len(raw))
-				return fullResponse, nil
+			case fmt.Sprintf("bytes=0-%d", len(raw)-1):
+				return directFLACResponse(req, raw), nil
 			default:
 				return directFLACTestTailResponse(t, req, raw), nil
 			}

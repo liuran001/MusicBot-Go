@@ -14,18 +14,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/liuran001/MusicBot-Go/bot/download"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
 	"github.com/mewkiz/flac"
 	flacframe "github.com/mewkiz/flac/frame"
 )
 
 const (
-	directFLACDownloadBufferSize = 64 << 10
-	directFLACTrailerSearchSize  = 4 << 10
-	directFLACMaxFrameSize       = 4 << 20
-	directFLACMaxCandidates      = 8
-	directFLACProbeTimeout       = 30 * time.Second
-	directFLACDownloadTimeout    = 20 * time.Minute
+	directFLACTrailerSearchSize = 4 << 10
+	directFLACMaxFrameSize      = 4 << 20
+	directFLACMaxCandidates     = 8
+	directFLACProbeTimeout      = 30 * time.Second
 )
 
 var (
@@ -334,10 +333,10 @@ func probeDirectFLACTrailerOnce(
 	header [42]byte,
 	rangeStart int64,
 ) (result directFLACTrailerProbe, retryable bool, returnErr error) {
-	client := directFLACHTTPClientWithTimeout(
-		baseClient,
-		directFLACProbeTimeout,
-	)
+	client := directFLACHTTPClient(baseClient)
+	if client.Timeout <= 0 || client.Timeout > directFLACProbeTimeout {
+		client.Timeout = directFLACProbeTimeout
+	}
 	end := rawSize - 1
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -520,199 +519,65 @@ func (c *Client) downloadDirectFLAC(
 	if err := ensureDirectFLACDestinationAbsent(destination); err != nil {
 		return 0, err
 	}
-	client, attempts := c.downloadClientSnapshot()
-	if client == nil {
+	baseClient, _ := c.downloadClientSnapshot()
+	if baseClient == nil {
 		return 0, errors.New("kuwo: direct FLAC download client unavailable")
 	}
-	if attempts <= 0 {
-		attempts = 3
-	}
-
-	var lastErr error
-	reportProgress := progress
-	if progress != nil {
-		var highWater int64
-		reportProgress = func(written, total int64) {
-			if written <= highWater {
-				return
-			}
-			highWater = written
-			progress(written, total)
-		}
-	}
-	for attempt := 0; attempt < attempts; attempt++ {
-		written, retryable, err := downloadDirectFLACOnce(
-			ctx,
-			client,
-			info,
-			expectedProbe,
-			destination,
-			reportProgress,
-		)
-		if err == nil {
-			return written, nil
-		}
-		lastErr = err
-		if !retryable ||
-			errors.Is(err, errDirectFLACIntegrity) ||
-			errors.Is(err, errUnsafeMediaURL) ||
-			errors.Is(err, os.ErrExist) ||
-			errors.Is(err, context.Canceled) ||
-			errors.Is(err, context.DeadlineExceeded) ||
-			attempt == attempts-1 {
-			return 0, err
-		}
-		if err := waitDirectFLACRetry(ctx, attempt); err != nil {
-			return 0, err
-		}
-	}
-	return 0, lastErr
-}
-
-func downloadDirectFLACOnce(
-	ctx context.Context,
-	baseClient *http.Client,
-	info *platform.DownloadInfo,
-	expectedProbe directFLACTrailerProbe,
-	destination string,
-	progress func(written, total int64),
-) (written int64, retryable bool, returnErr error) {
-	if err := validateDirectFLACURL(info.URL); err != nil {
-		return 0, false, err
-	}
-	rawSize := expectedProbe.rawSize
-	expectedOutputSize := expectedProbe.outputSize
 	client := directFLACHTTPClient(baseClient)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, info.URL, nil)
-	if err != nil {
-		return 0, false, errors.New("kuwo: create direct FLAC request")
-	}
-	applyMediaHeaders(req)
-	req.Header.Set("Accept-Encoding", "identity")
-	resp, err := client.Do(req)
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return 0, false, ctxErr
-		}
-		if errors.Is(err, errUnsafeMediaURL) {
-			return 0, false, redactDirectFLACRequestError(err)
-		}
-		return 0, true, redactDirectFLACRequestError(err)
-	}
-	defer resp.Body.Close()
-
-	switch {
-	case resp.StatusCode == http.StatusTooManyRequests:
-		return 0, false, platform.NewRateLimitedError("kuwo")
-	case resp.StatusCode == http.StatusRequestTimeout,
-		resp.StatusCode >= 500:
-		return 0, true, fmt.Errorf(
-			"kuwo: direct FLAC returned HTTP %d",
-			resp.StatusCode,
-		)
-	case resp.StatusCode != http.StatusOK:
-		return 0, false, fmt.Errorf(
-			"kuwo: direct FLAC returned HTTP %d",
-			resp.StatusCode,
-		)
-	}
-	if !isIdentityResponse(resp) {
-		return 0, false, fmt.Errorf(
-			"%w: encoded response body",
-			errDirectFLACIntegrity,
-		)
-	}
-	if resp.ContentLength != rawSize {
-		return 0, false, fmt.Errorf(
-			"%w: content length mismatch",
-			errDirectFLACIntegrity,
-		)
-	}
 
 	directory := filepath.Dir(destination)
 	if err := os.MkdirAll(directory, 0o755); err != nil {
-		return 0, false, fmt.Errorf("kuwo: create direct FLAC directory: %w", err)
+		return 0, fmt.Errorf("kuwo: create direct FLAC directory: %w", err)
 	}
 	temporary, err := os.CreateTemp(
 		directory,
 		"."+filepath.Base(destination)+".direct-flac-part-*",
 	)
 	if err != nil {
-		return 0, false, fmt.Errorf("kuwo: create direct FLAC temporary file: %w", err)
+		return 0, fmt.Errorf("kuwo: create direct FLAC temporary file: %w", err)
 	}
 	temporaryPath := temporary.Name()
-	committed := false
 	defer func() {
-		if !committed {
-			_ = temporary.Close()
-			_ = os.Remove(temporaryPath)
-		}
+		_ = temporary.Close()
+		_ = os.Remove(temporaryPath)
 	}()
 
-	reader := io.LimitReader(resp.Body, rawSize+1)
-	buffer := make([]byte, directFLACDownloadBufferSize)
-	header := make([]byte, 0, 42)
-	var rawRead int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return 0, false, err
-		}
-		readSize, readErr := reader.Read(buffer)
-		if readSize > 0 {
-			rawRead += int64(readSize)
-			if rawRead > rawSize {
-				return 0, false, fmt.Errorf(
-					"%w: response exceeds expected size",
-					errDirectFLACIntegrity,
-				)
+	expectedOutputSize := expectedProbe.outputSize
+	var reportProgress func(written, total int64)
+	if progress != nil {
+		var highWater int64
+		reportProgress = func(written, _ int64) {
+			if written = min(written, expectedOutputSize-1); written > highWater {
+				highWater = written
+				progress(written, expectedOutputSize)
 			}
-			chunk := buffer[:readSize]
-			if len(header) < cap(header) {
-				headerBytes := min(readSize, cap(header)-len(header))
-				header = append(header, chunk[:headerBytes]...)
-			}
-			writeSize, writeErr := temporary.Write(chunk)
-			if writeErr != nil {
-				return 0, false, fmt.Errorf(
-					"kuwo: write direct FLAC: %w",
-					writeErr,
-				)
-			}
-			if writeSize != len(chunk) {
-				return 0, false, io.ErrShortWrite
-			}
-			visibleWritten := min(rawRead, expectedOutputSize-1)
-			if progress != nil {
-				progress(visibleWritten, expectedOutputSize)
-			}
-		}
-		if readErr != nil {
-			if errors.Is(readErr, io.EOF) {
-				break
-			}
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return 0, false, ctxErr
-			}
-			return 0, true, errors.New("kuwo: read direct FLAC failed")
 		}
 	}
-	if rawRead != rawSize {
-		return 0, false, fmt.Errorf(
-			"%w: final raw size mismatch",
-			errDirectFLACIntegrity,
-		)
+	if _, err := download.ToFile(ctx, &client, &platform.DownloadInfo{
+		URL:     info.URL,
+		Headers: directFLACHeaders(),
+		Size:    rawSize,
+	}, temporaryPath, reportProgress); err != nil {
+		switch {
+		case ctx.Err() != nil:
+			return 0, ctx.Err()
+		case download.StatusCode(err) == http.StatusTooManyRequests:
+			return 0, platform.NewRateLimitedError("kuwo")
+		case errors.Is(err, download.ErrIntegrity):
+			return 0, fmt.Errorf("%w: %w", errDirectFLACIntegrity, err)
+		}
+		return 0, fmt.Errorf("kuwo: download direct FLAC: %w", err)
 	}
-	if len(header) != 42 {
-		return 0, false, fmt.Errorf(
+
+	header := make([]byte, 42)
+	if _, err := temporary.ReadAt(header, 0); err != nil {
+		return 0, fmt.Errorf(
 			"%w: incomplete FLAC STREAMINFO",
 			errDirectFLACIntegrity,
 		)
 	}
-	if _, err := parseFLACStreamInfo(header); err != nil {
-		return 0, false, fmt.Errorf("%w: %v", errDirectFLACIntegrity, err)
-	}
 	if !bytes.Equal(header, expectedProbe.header[:]) {
-		return 0, false, fmt.Errorf(
+		return 0, fmt.Errorf(
 			"%w: STREAMINFO changed since probe",
 			errDirectFLACIntegrity,
 		)
@@ -721,7 +586,7 @@ func downloadDirectFLACOnce(
 	tailSize := rawSize - expectedProbe.rangeStart
 	if tailSize <= 0 ||
 		tailSize > directFLACMaxFrameSize+directFLACTrailerSearchSize {
-		return 0, false, fmt.Errorf(
+		return 0, fmt.Errorf(
 			"%w: invalid verified tail window",
 			errDirectFLACIntegrity,
 		)
@@ -729,19 +594,19 @@ func downloadDirectFLACOnce(
 	tail := make([]byte, int(tailSize))
 	readSize, readErr := temporary.ReadAt(tail, expectedProbe.rangeStart)
 	if readErr != nil && !errors.Is(readErr, io.EOF) {
-		return 0, false, fmt.Errorf(
+		return 0, fmt.Errorf(
 			"kuwo: reread direct FLAC tail: %w",
 			readErr,
 		)
 	}
 	if readSize != len(tail) {
-		return 0, false, fmt.Errorf(
+		return 0, fmt.Errorf(
 			"%w: incomplete verified tail window",
 			errDirectFLACIntegrity,
 		)
 	}
 	if sha256.Sum256(tail) != expectedProbe.tailHash {
-		return 0, false, fmt.Errorf(
+		return 0, fmt.Errorf(
 			"%w: tail changed since probe",
 			errDirectFLACIntegrity,
 		)
@@ -753,17 +618,17 @@ func downloadDirectFLACOnce(
 		tail,
 	)
 	if err != nil {
-		return 0, false, err
+		return 0, err
 	}
 	if analysis.outputSize != expectedProbe.outputSize ||
 		analysis.trailerLen != expectedProbe.trailerLen {
-		return 0, false, fmt.Errorf(
+		return 0, fmt.Errorf(
 			"%w: tail analysis changed since probe",
 			errDirectFLACIntegrity,
 		)
 	}
 	if err := temporary.Truncate(expectedOutputSize); err != nil {
-		return 0, false, fmt.Errorf("kuwo: truncate direct FLAC: %w", err)
+		return 0, fmt.Errorf("kuwo: truncate direct FLAC: %w", err)
 	}
 	if err := validateDirectFLACFile(
 		ctx,
@@ -771,35 +636,32 @@ func downloadDirectFLACOnce(
 		expectedOutputSize,
 		expectedProbe.header,
 	); err != nil {
-		return 0, false, err
+		return 0, err
 	}
-	written = expectedOutputSize
 	if err := temporary.Sync(); err != nil {
-		return 0, false, fmt.Errorf("kuwo: sync direct FLAC: %w", err)
+		return 0, fmt.Errorf("kuwo: sync direct FLAC: %w", err)
 	}
 	if err := temporary.Close(); err != nil {
-		return 0, false, fmt.Errorf("kuwo: close direct FLAC: %w", err)
+		return 0, fmt.Errorf("kuwo: close direct FLAC: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, false, err
+		return 0, err
 	}
 	if err := ensureDirectFLACDestinationAbsent(destination); err != nil {
-		return 0, false, err
+		return 0, err
 	}
 	// The hard link is the no-replace commit primitive: because the temporary
 	// file is in the destination directory, this publishes the already-synced
 	// inode atomically and fails with EEXIST if another writer wins the race
 	// after the checks above. os.Rename would overwrite on Unix.
 	if err := os.Link(temporaryPath, destination); err != nil {
-		return 0, false, fmt.Errorf("kuwo: commit direct FLAC: %w", err)
+		return 0, fmt.Errorf("kuwo: commit direct FLAC: %w", err)
 	}
-	committed = true
-	_ = os.Remove(temporaryPath)
-	info.Size = written
+	info.Size = expectedOutputSize
 	if progress != nil {
-		progress(written, written)
+		progress(expectedOutputSize, expectedOutputSize)
 	}
-	return written, false, nil
+	return expectedOutputSize, nil
 }
 
 func validateDirectFLACFile(
@@ -1005,7 +867,7 @@ func validateDirectFLACProbe(
 
 func validateDirectFLACURL(rawURL string) error {
 	if err := validateMediaURL(rawURL, "flac"); err != nil {
-		return errors.Join(errUnsafeMediaURL, err)
+		return errors.Join(download.ErrRejected, errUnsafeMediaURL, err)
 	}
 	return nil
 }
@@ -1018,24 +880,16 @@ func isIdentityResponse(resp *http.Response) bool {
 	return encoding == "" || strings.EqualFold(encoding, "identity")
 }
 
-func directFLACHTTPClient(baseClient *http.Client) http.Client {
-	return directFLACHTTPClientWithTimeout(
-		baseClient,
-		directFLACDownloadTimeout,
-	)
+func directFLACHeaders() map[string]string {
+	return map[string]string{
+		"User-Agent":      mediaUserAgent,
+		"Referer":         mediaReferer,
+		"Accept-Encoding": "identity",
+	}
 }
 
-func directFLACHTTPClientWithTimeout(
-	baseClient *http.Client,
-	maximumTimeout time.Duration,
-) http.Client {
+func directFLACHTTPClient(baseClient *http.Client) http.Client {
 	client := *baseClient
-	if maximumTimeout <= 0 {
-		maximumTimeout = directFLACDownloadTimeout
-	}
-	if client.Timeout <= 0 || client.Timeout > maximumTimeout {
-		client.Timeout = maximumTimeout
-	}
 	previousRedirectPolicy := client.CheckRedirect
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if err := validateDirectFLACURL(req.URL.String()); err != nil {
@@ -1045,6 +899,7 @@ func directFLACHTTPClientWithTimeout(
 		req.Header.Set("Accept-Encoding", "identity")
 		if len(via) >= 10 {
 			return errors.Join(
+				download.ErrRejected,
 				errUnsafeMediaURL,
 				errors.New("kuwo: too many direct FLAC redirects"),
 			)
