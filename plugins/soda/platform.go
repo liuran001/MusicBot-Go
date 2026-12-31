@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
 type SodaPlatform struct {
@@ -248,10 +249,10 @@ func (s *SodaPlatform) GetPlaylist(ctx context.Context, playlistID string) (*pla
 		return &platform.Playlist{
 			ID:          playlistID,
 			Platform:    "soda",
-			Title:       firstNonEmptyString(album.Title, rawID),
-			Description: firstNonEmptyString(album.Description, "专辑"),
+			Title:       util.FirstNonEmpty(album.Title, rawID),
+			Description: util.FirstNonEmpty(album.Description, "专辑"),
 			CoverURL:    album.CoverURL,
-			Creator:     firstNonEmptyString(joinSodaArtistNames(album.Artists), "汽水音乐"),
+			Creator:     util.FirstNonEmpty(joinSodaArtistNames(album.Artists), "汽水音乐"),
 			TrackCount:  maxInt(album.TrackCount, len(tracks)),
 			Tracks:      tracks,
 			URL:         album.URL,

@@ -171,23 +171,23 @@ func (c *Client) fetchMusicUncached(ctx context.Context, musicID string) (*douyi
 		return nil, fmt.Errorf("douyin: music detail status_code=%d msg=%s", payload.StatusCode, strings.TrimSpace(payload.StatusMsg))
 	}
 	music := payload.MusicInfo
-	if music == nil || firstNonEmpty(music.IDStr, music.MID) == "" {
+	if music == nil || util.FirstNonEmpty(music.IDStr, music.MID) == "" {
 		return nil, platform.NewNotFoundError(platformName, "track", musicID)
 	}
 	return music, nil
 }
 
 func convertDouyinMusic(music *douyinMusic) platform.Track {
-	id := firstNonEmpty(music.IDStr, music.MID)
+	id := util.FirstNonEmpty(music.IDStr, music.MID)
 	track := platform.Track{
 		ID:       id,
 		Platform: platformName,
-		Title:    firstNonEmpty(music.Title, id),
+		Title:    util.FirstNonEmpty(music.Title, id),
 		Duration: time.Duration(music.Duration) * time.Second,
-		CoverURL: firstNonEmpty(firstURL(music.CoverHD), firstURL(music.CoverLarge), firstURL(music.CoverMedium)),
+		CoverURL: util.FirstNonEmpty(firstURL(music.CoverHD), firstURL(music.CoverLarge), firstURL(music.CoverMedium)),
 		URL:      buildMusicURL(id),
 	}
-	if name := firstNonEmpty(music.Author, music.OwnerNickname); name != "" {
+	if name := util.FirstNonEmpty(music.Author, music.OwnerNickname); name != "" {
 		artist := platform.Artist{ID: music.SecUID, Platform: platformName, Name: name}
 		if music.SecUID != "" {
 			artist.URL = "https://www.douyin.com/user/" + music.SecUID
@@ -239,13 +239,4 @@ func firstURL(list douyinURLList) string {
 
 func buildMusicURL(musicID string) string {
 	return "https://www.douyin.com/music/" + musicID
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value = strings.TrimSpace(value); value != "" {
-			return value
-		}
-	}
-	return ""
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/guohuiyuan/music-lib/model"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
 type KugouPlatform struct {
@@ -164,7 +165,7 @@ func (k *KugouPlatform) GetDownloadInfo(ctx context.Context, trackID string, qua
 	if song == nil || strings.TrimSpace(song.URL) == "" {
 		return nil, platform.NewUnavailableError("kugou", "track", trackID)
 	}
-	resolvedQuality := qualityFromSong(song.Bitrate, firstNonEmpty(song.Ext, detectExtFromURL(song.URL)))
+	resolvedQuality := qualityFromSong(song.Bitrate, util.FirstNonEmpty(song.Ext, detectExtFromURL(song.URL)))
 	if q := strings.TrimSpace(song.Extra["resolved_quality"]); q != "" {
 		if parsed, err := platform.ParseQuality(q); err == nil {
 			resolvedQuality = parsed
@@ -175,7 +176,7 @@ func (k *KugouPlatform) GetDownloadInfo(ctx context.Context, trackID string, qua
 		URL:           strings.TrimSpace(song.URL),
 		CandidateURLs: urls,
 		Size:          song.Size,
-		Format:        firstNonEmpty(song.Ext, detectExtFromURL(song.URL), "mp3"),
+		Format:        util.FirstNonEmpty(song.Ext, detectExtFromURL(song.URL), "mp3"),
 		Bitrate:       song.Bitrate,
 		Quality:       resolvedQuality,
 	}, nil
@@ -583,12 +584,12 @@ func buildTrackLinkWithAlbum(hash, albumID string) string {
 
 func buildTrackURL(id, albumID, link string, extra map[string]string) string {
 	if chain := mapValue(extra, "share_chain"); chain != "" {
-		return buildShareTrackLink(chain, id, firstNonEmpty(albumID, mapValue(extra, "album_id")), mapValue(extra, "album_audio_id"))
+		return buildShareTrackLink(chain, id, util.FirstNonEmpty(albumID, mapValue(extra, "album_id")), mapValue(extra, "album_audio_id"))
 	}
 	if strings.TrimSpace(link) != "" {
 		return strings.TrimSpace(link)
 	}
-	return buildShareTrackLink("", id, firstNonEmpty(albumID, mapValue(extra, "album_id")), mapValue(extra, "album_audio_id"))
+	return buildShareTrackLink("", id, util.FirstNonEmpty(albumID, mapValue(extra, "album_id")), mapValue(extra, "album_audio_id"))
 }
 
 func buildArtistURL(artistID string) string {
@@ -654,15 +655,6 @@ func detectExtFromURL(rawURL string) string {
 	default:
 		return ""
 	}
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return strings.TrimSpace(value)
-		}
-	}
-	return ""
 }
 
 func buildAlbumURL(albumID string) string {

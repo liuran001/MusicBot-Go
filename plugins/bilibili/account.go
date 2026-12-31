@@ -14,6 +14,7 @@ import (
 
 	"github.com/hashicorp/go-retryablehttp"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	"github.com/skip2/go-qrcode"
 )
 
@@ -359,7 +360,7 @@ func bilibiliQRUpdate(resp *bilibiliQRPollResponse) platform.QRLoginUpdate {
 		update.Final = true
 	default:
 		update.State = "pending"
-		update.Message = firstNonEmptyBilibili(resp.Data.Message, resp.Message, fmt.Sprintf("二维码状态码: %d", resp.Data.Code))
+		update.Message = util.FirstNonEmpty(resp.Data.Message, resp.Message, fmt.Sprintf("二维码状态码: %d", resp.Data.Code))
 	}
 	update.Caption = update.Message
 	return update
@@ -408,15 +409,6 @@ func parseQueryValue(rawURL, key string) string {
 		return ""
 	}
 	return strings.TrimSpace(parsed.Query().Get(key))
-}
-
-func firstNonEmptyBilibili(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return strings.TrimSpace(value)
-		}
-	}
-	return ""
 }
 
 func maskBilibiliValue(value string) string {

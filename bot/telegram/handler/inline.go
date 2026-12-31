@@ -14,6 +14,7 @@ import (
 
 	botpkg "github.com/liuran001/MusicBot-Go/bot"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	"github.com/mymmrac/telego"
 )
 
@@ -1094,18 +1095,8 @@ func (h *InlineSearchHandler) inlineCached(ctx context.Context, b *telego.Bot, q
 }
 
 func (h *InlineSearchHandler) resolveDefaultQuality(ctx context.Context, userID int64) string {
-	qualityValue := strings.TrimSpace(h.DefaultQuality)
-	if h.Repo != nil && userID != 0 {
-		if settings, err := h.Repo.GetUserSettings(ctx, userID); err == nil && settings != nil {
-			if strings.TrimSpace(settings.DefaultQuality) != "" {
-				qualityValue = settings.DefaultQuality
-			}
-		}
-	}
-	if strings.TrimSpace(qualityValue) == "" {
-		qualityValue = "hires"
-	}
-	return qualityValue
+	_, stored := storedDefaults(ctx, h.Repo, 0, userID)
+	return util.FirstNonEmpty(stored, h.DefaultQuality, builtinDefaultQuality)
 }
 
 // resolveQualityIntent returns the platform-adjusted concrete quality used for
@@ -1127,18 +1118,8 @@ func (h *InlineSearchHandler) resolveQualityIntent(ctx context.Context, userID i
 }
 
 func (h *InlineSearchHandler) resolveDefaultPlatform(ctx context.Context, userID int64) string {
-	platformName := strings.TrimSpace(h.DefaultPlatform)
-	if platformName == "" {
-		platformName = "netease"
-	}
-	if h.Repo != nil && userID != 0 {
-		if settings, err := h.Repo.GetUserSettings(ctx, userID); err == nil && settings != nil {
-			if strings.TrimSpace(settings.DefaultPlatform) != "" {
-				platformName = settings.DefaultPlatform
-			}
-		}
-	}
-	return platformName
+	stored, _ := storedDefaults(ctx, h.Repo, 0, userID)
+	return util.FirstNonEmpty(stored, h.DefaultPlatform, builtinDefaultPlatform)
 }
 
 func normalizeInlineKeywordQuery(query string) string {

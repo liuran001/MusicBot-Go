@@ -11,6 +11,7 @@ import (
 	botpkg "github.com/liuran001/MusicBot-Go/bot"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
 	"github.com/liuran001/MusicBot-Go/bot/telegram"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	"github.com/mymmrac/telego"
 )
 
@@ -212,35 +213,9 @@ func (h *SearchHandler) runSearch(ctx context.Context, b *telego.Bot, message *t
 
 	keyword, requestedPlatform, qualityOverride := parseTrailingOptions(keyword, h.PlatformManager)
 	hasPlatformSuffix := strings.TrimSpace(requestedPlatform) != ""
-	// Get user's default platform from settings
-	platformName := h.DefaultPlatform
-	if platformName == "" {
-		platformName = "netease"
-	}
-	fallbackPlatform := h.FallbackPlatform
-	if fallbackPlatform == "" {
-		fallbackPlatform = "netease"
-	}
-	if h.Repo != nil {
-		if message.Chat.Type != "private" {
-			if settings, err := h.Repo.GetGroupSettings(ctx, message.Chat.ID); err == nil && settings != nil {
-				platformName = settings.DefaultPlatform
-			}
-		}
-	}
-	var userID int64
-	if message.From != nil {
-		userID = message.From.ID
-		if h.Repo != nil {
-			if message.Chat.Type == "private" {
-				if settings, err := h.Repo.GetUserSettings(ctx, userID); err == nil && settings != nil {
-					platformName = settings.DefaultPlatform
-				}
-			} else if settings, err := h.Repo.GetGroupSettings(ctx, message.Chat.ID); err == nil && settings != nil {
-				platformName = settings.DefaultPlatform
-			}
-		}
-	}
+	platformName := defaultPlatformFor(ctx, h.Repo, message, h.DefaultPlatform)
+	fallbackPlatform := util.FirstNonEmpty(h.FallbackPlatform, builtinDefaultPlatform)
+	userID := messageUserID(message)
 	if hasPlatformSuffix {
 		platformName = requestedPlatform
 		fallbackPlatform = ""
@@ -694,26 +669,8 @@ func (h *SearchHandler) pageSize() int {
 }
 
 func (h *SearchHandler) resolveDefaultQuality(ctx context.Context, message *telego.Message, userID int64) string {
-	qualityValue := "hires"
-	if h.Repo == nil {
-		return qualityValue
-	}
-	if message != nil && message.Chat.Type != "private" {
-		if settings, err := h.Repo.GetGroupSettings(ctx, message.Chat.ID); err == nil && settings != nil {
-			if strings.TrimSpace(settings.DefaultQuality) != "" {
-				qualityValue = settings.DefaultQuality
-			}
-		}
-		return qualityValue
-	}
-	if userID != 0 {
-		if settings, err := h.Repo.GetUserSettings(ctx, userID); err == nil && settings != nil {
-			if strings.TrimSpace(settings.DefaultQuality) != "" {
-				qualityValue = settings.DefaultQuality
-			}
-		}
-	}
-	return qualityValue
+	_, stored := storedDefaults(ctx, h.Repo, messageGroupID(message), userID)
+	return util.FirstNonEmpty(stored, builtinDefaultQuality)
 }
 
 func (h *SearchHandler) buildSearchPage(ctx context.Context, tracks []platform.Track, platformName, keyword, qualityValue string, requesterID int64, messageID int, page int, unavailable map[string]bool, hasMore bool, totalLimit int, biliFilter bool, filterLabel string, action string) (string, *telego.InlineKeyboardMarkup) {

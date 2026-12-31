@@ -16,6 +16,7 @@ import (
 
 	"github.com/guohuiyuan/music-lib/model"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	qrcode "github.com/skip2/go-qrcode"
 )
 
@@ -226,7 +227,7 @@ func (c *ConceptAPIClient) ManualRenew(ctx context.Context) (string, error) {
 	}
 	t1 := conceptAESCBCEncryptStringHex(t1Source, kugouConceptT1Key, kugouConceptT1IV)
 	bodyMap := map[string]any{
-		"dfid":          firstNonEmpty(state.Device.Dfid, "-"),
+		"dfid":          util.FirstNonEmpty(state.Device.Dfid, "-"),
 		"p3":            p3,
 		"plat":          1,
 		"t1":            t1,
@@ -326,17 +327,17 @@ func (c *ConceptAPIClient) FetchAccountStatus(ctx context.Context) (*conceptUser
 		return nil, nil, err
 	}
 	user := &conceptUserDetailData{Raw: userResp.Data}
-	if nickname := firstNonEmpty(valueString(userResp.Data["nickname"]), valueString(userResp.Data["user_name"])); nickname != "" {
+	if nickname := util.FirstNonEmpty(valueString(userResp.Data["nickname"]), valueString(userResp.Data["user_name"])); nickname != "" {
 		user.Nickname = nickname
 	}
 	vip := &conceptVIPDetailData{Raw: vipResp.Data}
-	expireAt := firstNonEmpty(
+	expireAt := util.FirstNonEmpty(
 		valueString(vipResp.Data["vip_expire_time"]),
 		valueString(vipResp.Data["expire_time"]),
 		valueString(vipResp.Data["end_time"]),
 	)
-	vipType := firstNonEmpty(valueString(vipResp.Data["vip_type"]), valueString(vipResp.Data["product_type"]), state.VIPType)
-	vipToken := firstNonEmpty(valueString(vipResp.Data["vip_token"]), state.VIPToken)
+	vipType := util.FirstNonEmpty(valueString(vipResp.Data["vip_type"]), valueString(vipResp.Data["product_type"]), state.VIPType)
+	vipToken := util.FirstNonEmpty(valueString(vipResp.Data["vip_token"]), state.VIPToken)
 	c.state.Update(func(s *conceptSession) {
 		if user.Nickname != "" {
 			s.Nickname = user.Nickname
@@ -415,14 +416,14 @@ func (c *ConceptAPIClient) FetchSongURL(ctx context.Context, song *model.Song, p
 	}
 	extra := ensureSongExtra(song)
 	query, _ := c.defaultQuery(state, time.Now(), false)
-	query.Set("album_id", firstNonEmpty(extra["album_id"], song.AlbumID, "0"))
+	query.Set("album_id", util.FirstNonEmpty(extra["album_id"], song.AlbumID, "0"))
 	query.Set("area_code", "1")
 	query.Set("hash", strings.ToLower(strings.TrimSpace(plan.Hash)))
 	query.Set("ssa_flag", "is_fromtrack")
 	query.Set("version", "11436")
 	query.Set("page_id", kugouConceptPageID)
 	query.Set("quality", conceptQualityCode(plan.Quality))
-	query.Set("album_audio_id", firstNonEmpty(extra["album_audio_id"], "0"))
+	query.Set("album_audio_id", util.FirstNonEmpty(extra["album_audio_id"], "0"))
 	query.Set("behavior", "play")
 	query.Set("pid", "411")
 	query.Set("cmd", "26")
@@ -444,7 +445,7 @@ func (c *ConceptAPIClient) FetchSongURL(ctx context.Context, song *model.Song, p
 		return nil, err
 	}
 	if resp.Status != 1 || len(resp.URL) == 0 || strings.TrimSpace(resp.URL[0]) == "" {
-		return nil, fmt.Errorf("概念版 song/url 无可用链接, status=%d err=%s", resp.Status, firstNonEmpty(resp.Error, strconv.Itoa(resp.ErrCode)))
+		return nil, fmt.Errorf("概念版 song/url 无可用链接, status=%d err=%s", resp.Status, util.FirstNonEmpty(resp.Error, strconv.Itoa(resp.ErrCode)))
 	}
 	return &resp, nil
 }
@@ -464,7 +465,7 @@ func (c *ConceptAPIClient) FetchSongURLNew(ctx context.Context, song *model.Song
 		"behavior":  "play",
 		"qualities": []string{"128", "320", "flac", "high", "multitrack", "viper_atmos", "viper_tape", "viper_clear"},
 		"resource": map[string]any{
-			"album_audio_id":  firstNonEmpty(extra["album_audio_id"], "0"),
+			"album_audio_id":  util.FirstNonEmpty(extra["album_audio_id"], "0"),
 			"collect_list_id": "3",
 			"collect_time":    time.Now().UnixMilli(),
 			"hash":            strings.ToLower(strings.TrimSpace(plan.Hash)),
@@ -484,11 +485,11 @@ func (c *ConceptAPIClient) FetchSongURLNew(ctx context.Context, song *model.Song
 			"open_time":     "",
 			"pid":           "411",
 			"pidversion":    "3001",
-			"priv_vip_type": firstNonEmpty(state.VIPType, defaultConceptVIPType),
+			"priv_vip_type": util.FirstNonEmpty(state.VIPType, defaultConceptVIPType),
 			"viptoken":      state.VIPToken,
 		},
 		"userid": state.UserID,
-		"vip":    parseConceptInt64(firstNonEmpty(state.VIPType, "0")),
+		"vip":    parseConceptInt64(util.FirstNonEmpty(state.VIPType, "0")),
 	}
 	bodyJSON, err := json.Marshal(bodyMap)
 	if err != nil {
@@ -608,7 +609,7 @@ func (c *ConceptAPIClient) registerDevice(ctx context.Context, force bool) (conc
 		if force {
 			return device, fmt.Errorf("kugou concept register device: %w", err)
 		}
-		device.Dfid = firstNonEmpty(device.Dfid, conceptRandomAlphaNum(24))
+		device.Dfid = util.FirstNonEmpty(device.Dfid, conceptRandomAlphaNum(24))
 		device.Source = "fallback"
 		device.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 		c.state.Update(func(s *conceptSession) {
@@ -651,7 +652,7 @@ func (c *ConceptAPIClient) registerDevice(ctx context.Context, force bool) (conc
 	if force && (dfid == "" || dfid == "-") {
 		return device, fmt.Errorf("kugou concept register device returned no dfid")
 	}
-	device.Dfid = firstNonEmpty(dfid, device.Dfid, conceptRandomAlphaNum(24))
+	device.Dfid = util.FirstNonEmpty(dfid, device.Dfid, conceptRandomAlphaNum(24))
 	device.Source = "register/dev"
 	device.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	c.state.Update(func(s *conceptSession) {
@@ -756,7 +757,7 @@ func (c *ConceptAPIClient) doBytesWithMeta(ctx context.Context, method, rawURL s
 func (c *ConceptAPIClient) defaultQuery(state conceptSession, now time.Time, includeAuth bool) (url.Values, conceptDeviceInfo) {
 	device := normalizeConceptDevice(state.Device)
 	query := url.Values{}
-	query.Set("dfid", firstNonEmpty(device.Dfid, "-"))
+	query.Set("dfid", util.FirstNonEmpty(device.Dfid, "-"))
 	query.Set("mid", device.Mid)
 	query.Set("uuid", "-")
 	query.Set("appid", kugouConceptAppID)
@@ -776,7 +777,7 @@ func (c *ConceptAPIClient) defaultQuery(state conceptSession, now time.Time, inc
 func (c *ConceptAPIClient) defaultQueryForDevice(device conceptDeviceInfo, now time.Time) (url.Values, conceptDeviceInfo) {
 	device = normalizeConceptDevice(device)
 	query := url.Values{}
-	query.Set("dfid", firstNonEmpty(device.Dfid, "-"))
+	query.Set("dfid", util.FirstNonEmpty(device.Dfid, "-"))
 	query.Set("mid", device.Mid)
 	query.Set("uuid", "-")
 	query.Set("appid", kugouConceptAppID)
@@ -801,7 +802,7 @@ func (c *ConceptAPIClient) buildConceptCookie(state *conceptSession) string {
 	appendKV("userid", state.UserID)
 	appendKV("t1", state.T1)
 	appendKV("vip_token", state.VIPToken)
-	appendKV("vip_type", firstNonEmpty(state.VIPType, defaultConceptVIPType))
+	appendKV("vip_type", util.FirstNonEmpty(state.VIPType, defaultConceptVIPType))
 	appendKV("dfid", device.Dfid)
 	appendKV("KUGOU_API_MID", device.Mid)
 	appendKV("KUGOU_API_GUID", device.Guid)
@@ -820,7 +821,7 @@ func applySessionMap(state *conceptSession, values map[string]any) {
 	if token := valueString(values["token"]); token != "" {
 		state.Token = token
 	}
-	if userID := firstNonEmpty(valueString(values["userid"]), valueString(values["user_id"])); userID != "" {
+	if userID := util.FirstNonEmpty(valueString(values["userid"]), valueString(values["user_id"])); userID != "" {
 		state.UserID = userID
 	}
 	if t1 := valueString(values["t1"]); t1 != "" {
@@ -891,7 +892,7 @@ func describeConceptActionResult(resp *conceptBaseResponse, successText string) 
 	if resp == nil {
 		return "未返回结果"
 	}
-	message := strings.TrimSpace(firstNonEmpty(resp.Message, resp.Error))
+	message := strings.TrimSpace(util.FirstNonEmpty(resp.Message, resp.Error))
 	if resp.Status == 1 {
 		if message != "" {
 			return message

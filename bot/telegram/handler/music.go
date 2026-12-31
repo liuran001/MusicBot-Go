@@ -27,6 +27,7 @@ import (
 	"github.com/liuran001/MusicBot-Go/bot/id3"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
 	"github.com/liuran001/MusicBot-Go/bot/telegram"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	"github.com/mymmrac/telego"
 	"golang.org/x/sync/singleflight"
 )
@@ -1152,21 +1153,10 @@ func (h *MusicHandler) tryPresentDirectEpisodes(ctx context.Context, b *telego.B
 func (h *MusicHandler) resolveRequestedQuality(ctx context.Context, message *telego.Message, userID int64, platformName, qualityOverride string) platform.Quality {
 	quality := platform.QualityHigh
 	scopeType, scopeID := musicRequestSettingScope(message, userID)
-	if h != nil && h.Repo != nil {
-		if message != nil && message.Chat.Type != "private" {
-			scopeType = botpkg.PluginScopeGroup
-			scopeID = message.Chat.ID
-			if settings, err := h.Repo.GetGroupSettings(ctx, message.Chat.ID); err == nil && settings != nil {
-				if q, err := platform.ParseQuality(settings.DefaultQuality); err == nil {
-					quality = q
-				}
-			}
-		} else if userID != 0 {
-			if settings, err := h.Repo.GetUserSettings(ctx, userID); err == nil && settings != nil {
-				if q, err := platform.ParseQuality(settings.DefaultQuality); err == nil {
-					quality = q
-				}
-			}
+	if h != nil {
+		_, stored := storedDefaults(ctx, h.Repo, messageGroupID(message), userID)
+		if q, err := platform.ParseQuality(stored); err == nil {
+			quality = q
 		}
 	}
 	intentQuality, explicit := qualityIntentValue(qualityOverride)
@@ -1834,7 +1824,7 @@ func (h *MusicHandler) resolveTrackFromQuery(ctx context.Context, message *teleg
 		return "", "", false
 	}
 
-	primaryPlatform := h.resolveDefaultPlatform(ctx, message)
+	primaryPlatform := defaultPlatformFor(ctx, h.Repo, message, h.DefaultPlatform)
 	if platformSuffix != "" {
 		primaryPlatform = platformSuffix
 	}
@@ -1926,32 +1916,6 @@ func (h *MusicHandler) fallbackKeyword(message *telego.Message) (string, bool) {
 		}
 	}
 	return text, true
-}
-
-func (h *MusicHandler) resolveDefaultPlatform(ctx context.Context, message *telego.Message) string {
-	platformName := strings.TrimSpace(h.DefaultPlatform)
-	if platformName == "" {
-		platformName = "netease"
-	}
-	if h.Repo == nil || message == nil {
-		return platformName
-	}
-	if message.Chat.Type != "private" {
-		if settings, err := h.Repo.GetGroupSettings(ctx, message.Chat.ID); err == nil && settings != nil {
-			if strings.TrimSpace(settings.DefaultPlatform) != "" {
-				platformName = settings.DefaultPlatform
-			}
-		}
-		return platformName
-	}
-	if message.From != nil {
-		if settings, err := h.Repo.GetUserSettings(ctx, message.From.ID); err == nil && settings != nil {
-			if strings.TrimSpace(settings.DefaultPlatform) != "" {
-				platformName = settings.DefaultPlatform
-			}
-		}
-	}
-	return platformName
 }
 
 func (h *MusicHandler) buildSearchOrder(primary, fallback string) []string {
@@ -3301,22 +3265,17 @@ func parseInlineSearchStartParameter(value string) (query string, ok bool) {
 
 func (h *MusicHandler) resolveInlineQualityValueForScope(ctx context.Context, userID, chatID int64, isGroup bool, platformName, qualityOverride string) string {
 	qualityValue, explicit := qualityIntentValue(qualityOverride)
-	loadStoredDefault := !explicit && qualityValue == ""
-	if qualityValue == "" {
-		qualityValue = strings.TrimSpace(h.DefaultQuality)
-	}
-	if qualityValue == "" {
-		qualityValue = "hires"
-	}
 	scopeType, scopeID := inlineRequestSettingScope(userID, chatID, isGroup)
-	if h.Repo != nil && scopeID != 0 && loadStoredDefault {
-		if isGroup {
-			if settings, err := h.Repo.GetGroupSettings(ctx, chatID); err == nil && settings != nil && strings.TrimSpace(settings.DefaultQuality) != "" {
-				qualityValue = strings.TrimSpace(settings.DefaultQuality)
+	if qualityValue == "" {
+		stored := ""
+		if !explicit && scopeID != 0 {
+			groupID := int64(0)
+			if isGroup {
+				groupID = chatID
 			}
-		} else if settings, err := h.Repo.GetUserSettings(ctx, userID); err == nil && settings != nil && strings.TrimSpace(settings.DefaultQuality) != "" {
-			qualityValue = strings.TrimSpace(settings.DefaultQuality)
+			_, stored = storedDefaults(ctx, h.Repo, groupID, userID)
 		}
+		qualityValue = util.FirstNonEmpty(stored, h.DefaultQuality, builtinDefaultQuality)
 	}
 	return resolvePlatformQualityValue(ctx, h.Repo, scopeType, scopeID, platformName, qualityValue, explicit)
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/guohuiyuan/music-lib/model"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
 const anonymousPlayURL = "https://m.kugou.com/app/i/getSongInfo.php"
@@ -28,7 +29,7 @@ func (c *Client) resolveAnonymousAudio(ctx context.Context, song *model.Song) (*
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	hash := normalizeHash(firstNonEmpty(song.Extra["file_hash"], song.Extra["hash"], song.ID))
+	hash := normalizeHash(util.FirstNonEmpty(song.Extra["file_hash"], song.Extra["hash"], song.ID))
 	if hash == "" || song.Duration <= 0 {
 		return nil, platform.NewUnavailableError("kugou", "track", song.ID)
 	}

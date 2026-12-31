@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	"github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/model"
 )
 
@@ -244,7 +245,7 @@ func buildMiguDownloadCandidates(responses []*miguListenResponse) []miguDownload
 		if sourceURL == "" || isEncryptedMiguDirectURL(sourceURL) {
 			continue
 		}
-		format := firstNonEmpty(normalizeMiguTone(firstNonEmpty(resp.Data.AudioFormatType, resp.Data.FormatType)), "PQ")
+		format := util.FirstNonEmpty(normalizeMiguTone(util.FirstNonEmpty(resp.Data.AudioFormatType, resp.Data.FormatType)), "PQ")
 		key := format + "\x00" + sourceURL
 		if _, ok := seenSources[key]; ok {
 			continue

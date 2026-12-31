@@ -1,13 +1,17 @@
 package lyric
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/liuran001/MusicBot-Go/bot/util"
+)
 
 // lrcToLqe renders a Lyricify Quick Export document with separate lyric,
 // translation, and pronunciation blocks. Mirrors lrcToLqe.
 func lrcToLqe(lrc, tlyric, roma string, p Payload, tokenLyric string, romaFirst bool) string {
 	meta := extractLRCMetadata(lrc, tlyric, roma)
-	musicName := firstNonEmpty(p.MusicName, meta["ti"])
-	artists := firstNonEmpty(p.Artist, meta["ar"])
+	musicName := util.FirstNonEmpty(p.MusicName, meta["ti"])
+	artists := util.FirstNonEmpty(p.Artist, meta["ar"])
 	by := meta["by"]
 
 	lyricsBody := sanitizeLRCTrackForLqe(lrc, false, nil)

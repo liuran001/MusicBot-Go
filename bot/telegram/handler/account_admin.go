@@ -13,6 +13,7 @@ import (
 	"github.com/liuran001/MusicBot-Go/bot/i18n"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
 	"github.com/liuran001/MusicBot-Go/bot/telegram"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	"github.com/mymmrac/telego"
 )
 
@@ -161,12 +162,12 @@ func handleAccountLogin(ctx context.Context, manager platform.Manager, args stri
 		resp := &admincmd.Response{Text: sanitizeSensitiveText(strings.TrimSpace(session.Caption))}
 		if len(session.Image.PNG) > 0 {
 			resp.Photo = session.Image.PNG
-			resp.PhotoName = firstNonEmptyText(session.Image.FileName, "login_qr.png")
+			resp.PhotoName = util.FirstNonEmpty(session.Image.FileName, "login_qr.png")
 		} else if strings.HasPrefix(strings.TrimSpace(session.Image.Base64), "data:image/png;base64,") {
 			encoded := strings.TrimPrefix(strings.TrimSpace(session.Image.Base64), "data:image/png;base64,")
 			if png, decodeErr := base64.StdEncoding.DecodeString(encoded); decodeErr == nil && len(png) > 0 {
 				resp.Photo = png
-				resp.PhotoName = firstNonEmptyText(session.Image.FileName, "login_qr.png")
+				resp.PhotoName = util.FirstNonEmpty(session.Image.FileName, "login_qr.png")
 			}
 		}
 		if session.CancelID != "" {
@@ -564,14 +565,4 @@ func editQRMessageCaption(b *telego.Bot, sent *telego.Message, caption string, f
 	editCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, _ = telegram.EditMessageCaptionWithBestEffort(editCtx, nil, b, params)
-}
-
-func firstNonEmptyText(values ...string) string {
-	for _, value := range values {
-		trimmed := strings.TrimSpace(value)
-		if trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
 }

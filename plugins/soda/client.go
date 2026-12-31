@@ -26,6 +26,7 @@ import (
 	"github.com/liuran001/MusicBot-Go/bot"
 	"github.com/liuran001/MusicBot-Go/bot/httpproxy"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
 const (
@@ -978,9 +979,9 @@ func convertSodaTrack(track sodaTrack) platform.Track {
 
 func convertSodaPlaylist(meta sodaPlaylistMeta) *platform.Playlist {
 	id := strings.TrimSpace(meta.ID)
-	creator := firstNonEmptyString(strings.TrimSpace(meta.Owner.PublicName), strings.TrimSpace(meta.Owner.Nickname), "汽水音乐")
+	creator := util.FirstNonEmpty(strings.TrimSpace(meta.Owner.PublicName), strings.TrimSpace(meta.Owner.Nickname), "汽水音乐")
 	trackCount := maxInt(meta.TrackCount, meta.CountTracks)
-	title := firstNonEmptyString(strings.TrimSpace(meta.Title), id)
+	title := util.FirstNonEmpty(strings.TrimSpace(meta.Title), id)
 	return &platform.Playlist{
 		ID:          id,
 		Platform:    "soda",
@@ -1008,14 +1009,14 @@ func convertSodaAlbum(meta sodaAlbumMeta) *platform.Album {
 		releaseDate = &ts
 	}
 	trackCount := maxInt(meta.TrackCount, meta.CountTracks)
-	title := firstNonEmptyString(strings.TrimSpace(meta.Name), id)
+	title := util.FirstNonEmpty(strings.TrimSpace(meta.Name), id)
 	return &platform.Album{
 		ID:          id,
 		Platform:    "soda",
 		Title:       title,
 		Artists:     artists,
 		CoverURL:    buildSodaCoverURL(meta.URLCover.URLs, meta.URLCover.URI, meta.URLCover.TemplatePrefix),
-		Description: firstNonEmptyString(strings.TrimSpace(meta.Intro), strings.TrimSpace(meta.Desc)),
+		Description: util.FirstNonEmpty(strings.TrimSpace(meta.Intro), strings.TrimSpace(meta.Desc)),
 		ReleaseDate: releaseDate,
 		TrackCount:  trackCount,
 		URL:         buildSodaAlbumURL(id),
@@ -1192,16 +1193,6 @@ func yearFromSodaDate(value string) int {
 		return ts.Year()
 	}
 	return 0
-}
-
-func firstNonEmptyString(values ...string) string {
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 var (

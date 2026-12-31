@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/model"
-	utils "github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/request"
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/liuran001/MusicBot-Go/bot/util"
+	"github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/model"
+	utils "github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/request"
 )
 
 // SearchPlaylist 搜索歌单
@@ -77,7 +79,7 @@ func (m *Migu) SearchAlbum(keyword string) ([]model.Playlist, error) {
 			Extra: map[string]string{
 				"type":          "album",
 				"album_id":      albumID,
-				"resource_type": firstNonEmpty(strings.TrimSpace(item.ResourceType), "2003"),
+				"resource_type": util.FirstNonEmpty(strings.TrimSpace(item.ResourceType), "2003"),
 				"publish_date":  strings.TrimSpace(item.PublishDate),
 			},
 		})

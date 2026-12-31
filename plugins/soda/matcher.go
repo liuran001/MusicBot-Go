@@ -4,6 +4,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
 type URLMatcher struct{}
@@ -42,7 +44,7 @@ func (m *URLMatcher) MatchURL(rawURL string) (trackID string, matched bool) {
 		}
 	}
 	query := parsed.Query()
-	if trackID := strings.TrimSpace(firstNonEmptyString(query.Get("track_id"), query.Get("trackId"), query.Get("id"))); isNumericSodaID(trackID) {
+	if trackID := strings.TrimSpace(util.FirstNonEmpty(query.Get("track_id"), query.Get("trackId"), query.Get("id"))); isNumericSodaID(trackID) {
 		return trackID, true
 	}
 	if trackID, ok := matchSodaFragment(parsed.Fragment, true); ok {
@@ -68,12 +70,12 @@ func (m *URLMatcher) MatchPlaylistURL(rawURL string) (playlistID string, matched
 		}
 	}
 	query := parsed.Query()
-	if albumID := strings.TrimSpace(firstNonEmptyString(query.Get("album_id"), query.Get("albumId"))); isNumericSodaID(albumID) {
+	if albumID := strings.TrimSpace(util.FirstNonEmpty(query.Get("album_id"), query.Get("albumId"))); isNumericSodaID(albumID) {
 		if encoded := encodeAlbumCollectionID(albumID); encoded != "" {
 			return encoded, true
 		}
 	}
-	if playlistID := strings.TrimSpace(firstNonEmptyString(query.Get("playlist_id"), query.Get("playlistId"), query.Get("id"))); isNumericSodaID(playlistID) {
+	if playlistID := strings.TrimSpace(util.FirstNonEmpty(query.Get("playlist_id"), query.Get("playlistId"), query.Get("id"))); isNumericSodaID(playlistID) {
 		return playlistID, true
 	}
 	if playlistID, ok := matchSodaFragment(parsed.Fragment, false); ok {
@@ -94,7 +96,7 @@ func (m *URLMatcher) MatchArtistURL(rawURL string) (artistID string, matched boo
 		}
 	}
 	query := parsed.Query()
-	if artistID := strings.TrimSpace(firstNonEmptyString(query.Get("artist_id"), query.Get("artistId"), query.Get("id"))); isNumericSodaID(artistID) {
+	if artistID := strings.TrimSpace(util.FirstNonEmpty(query.Get("artist_id"), query.Get("artistId"), query.Get("id"))); isNumericSodaID(artistID) {
 		return artistID, true
 	}
 	if artistID, ok := matchSodaArtistFragment(parsed.Fragment); ok {
@@ -139,17 +141,17 @@ func matchSodaFragment(fragment string, track bool) (string, bool) {
 	}
 	if track {
 		if strings.Contains(pathPart, "track") || strings.Contains(pathPart, "song") {
-			id := strings.TrimSpace(firstNonEmptyString(query.Get("track_id"), query.Get("trackId"), query.Get("id")))
+			id := strings.TrimSpace(util.FirstNonEmpty(query.Get("track_id"), query.Get("trackId"), query.Get("id")))
 			return id, isNumericSodaID(id)
 		}
 		return "", false
 	}
 	if strings.Contains(pathPart, "playlist") || strings.Contains(pathPart, "sheet") {
-		id := strings.TrimSpace(firstNonEmptyString(query.Get("playlist_id"), query.Get("playlistId"), query.Get("id")))
+		id := strings.TrimSpace(util.FirstNonEmpty(query.Get("playlist_id"), query.Get("playlistId"), query.Get("id")))
 		return id, isNumericSodaID(id)
 	}
 	if strings.Contains(pathPart, "album") {
-		id := strings.TrimSpace(firstNonEmptyString(query.Get("album_id"), query.Get("albumId"), query.Get("id")))
+		id := strings.TrimSpace(util.FirstNonEmpty(query.Get("album_id"), query.Get("albumId"), query.Get("id")))
 		if isNumericSodaID(id) {
 			return encodeAlbumCollectionID(id), true
 		}
@@ -169,7 +171,7 @@ func matchSodaArtistFragment(fragment string) (string, bool) {
 		return "", false
 	}
 	if strings.Contains(pathPart, "artist") || strings.Contains(pathPart, "singer") {
-		id := strings.TrimSpace(firstNonEmptyString(query.Get("artist_id"), query.Get("artistId"), query.Get("id")))
+		id := strings.TrimSpace(util.FirstNonEmpty(query.Get("artist_id"), query.Get("artistId"), query.Get("id")))
 		return id, isNumericSodaID(id)
 	}
 	return "", false

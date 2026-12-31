@@ -20,6 +20,7 @@ import (
 	"github.com/liuran001/MusicBot-Go/bot/httpproxy"
 	lyricpkg "github.com/liuran001/MusicBot-Go/bot/lyric"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
 const (
@@ -768,8 +769,8 @@ func (c *Client) GetLyricsQRC(ctx context.Context, songMid string) (*QQLyricResu
 	}
 
 	data := resp.Req1.Data
-	rawTrans := firstNonEmptyStr(data.Trans, data.LyricTrans, data.TransLyric)
-	rawRoma := firstNonEmptyStr(data.Roma, data.RomaLyric, data.LyricRoma)
+	rawTrans := util.FirstNonEmpty(data.Trans, data.LyricTrans, data.TransLyric)
+	rawRoma := util.FirstNonEmpty(data.Roma, data.RomaLyric, data.LyricRoma)
 	out := &QQLyricResult{
 		Translation: decodeLyricPayload(rawTrans),
 		Roma:        decodeLyricPayload(rawRoma),
@@ -805,16 +806,6 @@ func (c *Client) GetLyricsQRC(ctx context.Context, songMid string) (*QQLyricResu
 		}
 	}
 	return out, nil
-}
-
-// firstNonEmptyStr returns the first non-blank string.
-func firstNonEmptyStr(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 // lineHeadLooksLikeToken reports whether s begins with a "[start,dur]" token tag.

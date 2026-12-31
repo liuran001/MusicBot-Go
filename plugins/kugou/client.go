@@ -487,8 +487,8 @@ func (c *Client) parsePlaylistByID(ctx context.Context, playlistID string) (*mod
 	if strings.HasPrefix(strings.ToLower(playlistID), "gcid_") {
 		if decodedIdentity, err := c.decodePlaylistGCID(ctx, playlistID); err == nil && strings.TrimSpace(decodedIdentity.GlobalCollectionID) != "" {
 			identity.GlobalCollectionID = strings.TrimSpace(decodedIdentity.GlobalCollectionID)
-			identity.SpecialID = firstNonEmpty(identity.SpecialID, strings.TrimSpace(decodedIdentity.SpecialID))
-			identity.GlobalSpecialID = firstNonEmpty(strings.TrimSpace(decodedIdentity.GlobalSpecialID), strings.TrimSpace(decodedIdentity.GlobalCollectionID))
+			identity.SpecialID = util.FirstNonEmpty(identity.SpecialID, strings.TrimSpace(decodedIdentity.SpecialID))
+			identity.GlobalSpecialID = util.FirstNonEmpty(strings.TrimSpace(decodedIdentity.GlobalSpecialID), strings.TrimSpace(decodedIdentity.GlobalCollectionID))
 			identity.ResolvePath = "gcid->global_collection_id"
 			if c != nil && c.logger != nil {
 				c.logger.Debug("kugou: playlist gcid decoded", "playlist_id", playlistID, "global_collection_id", identity.GlobalCollectionID, "global_specialid", identity.GlobalSpecialID, "specialid", identity.SpecialID, "resolve_path", identity.ResolvePath)
@@ -585,7 +585,7 @@ func (c *Client) resolvePlaylistCollectionID(ctx context.Context, rawURL string)
 	}
 	if parsed, err := url.Parse(rawURL); err == nil {
 		query := parsed.Query()
-		if globalID := strings.TrimSpace(firstNonEmpty(query.Get("global_collection_id"), query.Get("global_specialid"))); globalID != "" {
+		if globalID := strings.TrimSpace(util.FirstNonEmpty(query.Get("global_collection_id"), query.Get("global_specialid"))); globalID != "" {
 			return globalID, nil
 		}
 		for _, key := range []string{"gcid", "encode_gic", "encode_src_gid"} {
@@ -971,7 +971,7 @@ func (c *Client) fetchGatewayTrackInfo(ctx context.Context, hash string) (*model
 		return nil, fmt.Errorf("kugou gateway track info empty")
 	}
 	item := resp.Data[0][0]
-	primaryHash := firstNonEmpty(item.AudioInfo.Hash, item.AudioInfo.Hash128, hash)
+	primaryHash := util.FirstNonEmpty(item.AudioInfo.Hash, item.AudioInfo.Hash128, hash)
 	shareChain := resolveSongShareChain(strings.TrimSpace(item.AlbumAudioID), formatAnyNumericString(item.AudioInfo.AudioID))
 	trackLink := buildShareTrackLink(shareChain, primaryHash, item.AlbumInfo.AlbumID, strings.TrimSpace(item.AlbumAudioID))
 	filesize128 := parseKugouInt64(item.AudioInfo.Filesize128)
@@ -980,7 +980,7 @@ func (c *Client) fetchGatewayTrackInfo(ctx context.Context, hash string) (*model
 	filesizeFlac := parseKugouInt64(item.AudioInfo.FilesizeFlac)
 	filesizeHigh := parseKugouInt64(item.AudioInfo.FilesizeHigh)
 	filesizeSuper := parseKugouInt64(item.AudioInfo.FilesizeSuper)
-	resHash := firstNonEmpty(item.AudioInfo.HashHigh, item.AudioInfo.HashSuper)
+	resHash := util.FirstNonEmpty(item.AudioInfo.HashHigh, item.AudioInfo.HashSuper)
 	resSize := int64(0)
 	switch normalizeHash(resHash) {
 	case normalizeHash(item.AudioInfo.HashHigh):
@@ -1056,11 +1056,11 @@ func (c *Client) fetchAlbumSongs(ctx context.Context, albumID string) ([]model.S
 		// hash_offset.clip_hash is Kugou's explicit audition excerpt. A collection
 		// entry with no complete-file hash must stay unavailable rather than become
 		// a callback that resolves the clip as if it were the full track.
-		primaryHash := firstNonEmpty(item.Hash, item.Hash320, item.SQHash, item.TransParam.Ogg320Hash, item.TransParam.Ogg128Hash)
+		primaryHash := util.FirstNonEmpty(item.Hash, item.Hash320, item.SQHash, item.TransParam.Ogg320Hash, item.TransParam.Ogg128Hash)
 		if normalizeHash(primaryHash) == "" {
 			continue
 		}
-		songName := strings.TrimSpace(firstNonEmpty(item.SongTitle, item.SongName))
+		songName := strings.TrimSpace(util.FirstNonEmpty(item.SongTitle, item.SongName))
 		artistName := strings.TrimSpace(item.AuthorName)
 		if title, parsedArtist := splitKugouSongDisplayName(songName); title != "" {
 			songName = title
@@ -1077,8 +1077,8 @@ func (c *Client) fetchAlbumSongs(ctx context.Context, albumID string) ([]model.S
 			}
 		}
 		shareChain := resolveSongShareChain(formatAnyNumericString(item.AlbumAudioID), formatAnyNumericString(item.AudioID))
-		cover := normalizeSizedCover(strings.TrimSpace(firstNonEmpty(item.TransParam.UnionCover, item.Cover)))
-		singerIDs := formatKugouIDList(firstNonEmpty(formatAnyIDList(item.TransParam.SingerID)))
+		cover := normalizeSizedCover(strings.TrimSpace(util.FirstNonEmpty(item.TransParam.UnionCover, item.Cover)))
+		singerIDs := formatKugouIDList(util.FirstNonEmpty(formatAnyIDList(item.TransParam.SingerID)))
 		song := model.Song{
 			Source:   "kugou",
 			ID:       normalizeHash(primaryHash),
@@ -1126,7 +1126,7 @@ func (c *Client) enrichGatewaySongMeta(ctx context.Context, song *model.Song) *m
 	if query == "" {
 		return song
 	}
-	primaryHash := normalizeHash(firstNonEmpty(extra["hash"], song.ID))
+	primaryHash := normalizeHash(util.FirstNonEmpty(extra["hash"], song.ID))
 
 	meta, err := c.lookupEnrichedMeta(ctx, primaryHash, query, song)
 	if err != nil {
@@ -1173,8 +1173,8 @@ func (c *Client) lookupEnrichedMeta(ctx context.Context, primaryHash, query stri
 }
 
 func (c *Client) fetchGlobalCollectionPlaylist(ctx context.Context, identity kugouPlaylistIdentity) (*model.Playlist, []model.Song, error) {
-	globalID := firstNonEmpty(identity.GlobalCollectionID, identity.GlobalSpecialID, identity.InputID)
-	v2ID := firstNonEmpty(identity.GlobalCollectionID, identity.GlobalSpecialID, globalID)
+	globalID := util.FirstNonEmpty(identity.GlobalCollectionID, identity.GlobalSpecialID, identity.InputID)
+	v2ID := util.FirstNonEmpty(identity.GlobalCollectionID, identity.GlobalSpecialID, globalID)
 	if c != nil && c.logger != nil {
 		c.logger.Debug("kugou: fetch global collection playlist", "input_id", identity.InputID, "global_collection_id", identity.GlobalCollectionID, "global_specialid", identity.GlobalSpecialID, "specialid", identity.SpecialID, "global_id", globalID, "v2_id", v2ID, "resolve_path", identity.ResolvePath)
 	}
@@ -1224,7 +1224,7 @@ func (c *Client) fetchGlobalCollectionPlaylist(ctx context.Context, identity kug
 		songs = mergePlaylistSongs(songs, supplemental)
 	}
 	playlist := &model.Playlist{
-		ID:          firstNonEmpty(metaGlobalSpecialID, globalID),
+		ID:          util.FirstNonEmpty(metaGlobalSpecialID, globalID),
 		Name:        metaName,
 		Cover:       metaCover,
 		TrackCount:  choosePositiveInt(metaSongCount, total, len(songs)),
@@ -1232,7 +1232,7 @@ func (c *Client) fetchGlobalCollectionPlaylist(ctx context.Context, identity kug
 		Creator:     metaCreator,
 		Description: metaIntro,
 		Source:      "kugou",
-		Link:        buildPlaylistLink(firstNonEmpty(identity.GlobalCollectionID, identity.GlobalSpecialID, globalID)),
+		Link:        buildPlaylistLink(util.FirstNonEmpty(identity.GlobalCollectionID, identity.GlobalSpecialID, globalID)),
 		Extra: map[string]string{
 			"collection_type":      "playlist",
 			"input_playlist_id":    strings.TrimSpace(identity.InputID),
@@ -1256,7 +1256,7 @@ func (c *Client) fetchGlobalCollectionPlaylist(ctx context.Context, identity kug
 			songs[i].Album = playlist.Name
 		}
 		if strings.TrimSpace(songs[i].AlbumID) == "" {
-			songs[i].AlbumID = firstNonEmpty(identity.GlobalCollectionID, identity.GlobalSpecialID)
+			songs[i].AlbumID = util.FirstNonEmpty(identity.GlobalCollectionID, identity.GlobalSpecialID)
 		}
 		if strings.TrimSpace(songs[i].Cover) == "" {
 			songs[i].Cover = playlist.Cover
@@ -1267,7 +1267,7 @@ func (c *Client) fetchGlobalCollectionPlaylist(ctx context.Context, identity kug
 }
 
 func (c *Client) fetchLegacyCollectionPlaylist(ctx context.Context, identity kugouPlaylistIdentity) (*model.Playlist, []model.Song, error) {
-	globalID := firstNonEmpty(identity.GlobalCollectionID, identity.GlobalSpecialID, identity.InputID)
+	globalID := util.FirstNonEmpty(identity.GlobalCollectionID, identity.GlobalSpecialID, identity.InputID)
 	songs, err := c.fetchLegacyPlaylistSongs(ctx, map[string]string{
 		"need_sort":            "1",
 		"module":               "CloudMusic",
@@ -1287,18 +1287,18 @@ func (c *Client) fetchLegacyCollectionPlaylist(ctx context.Context, identity kug
 		ID:     globalID,
 		Name:   globalID,
 		Source: "kugou",
-		Link:   buildPlaylistLink(firstNonEmpty(identity.GlobalCollectionID, identity.GlobalSpecialID, globalID)),
+		Link:   buildPlaylistLink(util.FirstNonEmpty(identity.GlobalCollectionID, identity.GlobalSpecialID, globalID)),
 		Extra: map[string]string{
 			"collection_type":      "playlist",
 			"input_playlist_id":    strings.TrimSpace(identity.InputID),
 			"global_collection_id": strings.TrimSpace(identity.GlobalCollectionID),
 			"global_specialid":     strings.TrimSpace(identity.GlobalSpecialID),
 			"specialid":            strings.TrimSpace(identity.SpecialID),
-			"id_resolve_path":      firstNonEmpty(strings.TrimSpace(identity.ResolvePath), "legacy:global_collection"),
+			"id_resolve_path":      util.FirstNonEmpty(strings.TrimSpace(identity.ResolvePath), "legacy:global_collection"),
 		},
 		TrackCount: len(songs),
 	}
-	if metaID := firstNonEmpty(identity.GlobalSpecialID, identity.GlobalCollectionID); metaID != "" {
+	if metaID := util.FirstNonEmpty(identity.GlobalSpecialID, identity.GlobalCollectionID); metaID != "" {
 		if info, infoErr := c.fetchPlaylistInfoV2(ctx, metaID); infoErr == nil && info != nil {
 			applyPlaylistInfoMetadata(playlist, info)
 		}
@@ -1309,7 +1309,7 @@ func (c *Client) fetchLegacyCollectionPlaylist(ctx context.Context, identity kug
 }
 
 func (c *Client) fetchLegacyCollectionSongsForMetadata(ctx context.Context, identity kugouPlaylistIdentity) ([]model.Song, error) {
-	globalID := firstNonEmpty(identity.GlobalCollectionID, identity.GlobalSpecialID, identity.InputID)
+	globalID := util.FirstNonEmpty(identity.GlobalCollectionID, identity.GlobalSpecialID, identity.InputID)
 	if strings.TrimSpace(globalID) == "" {
 		return nil, nil
 	}
@@ -1455,7 +1455,7 @@ func (c *Client) fetchPlaylistInfoV2(ctx context.Context, globalID string) (*kug
 		return nil, err
 	}
 	if resp.Status != 1 && strings.TrimSpace(resp.Data.SpecialName) == "" {
-		return nil, fmt.Errorf("kugou playlist info unavailable: %s", firstNonEmpty(resp.Error, resp.Message, strconv.Itoa(resp.ErrCode)))
+		return nil, fmt.Errorf("kugou playlist info unavailable: %s", util.FirstNonEmpty(resp.Error, resp.Message, strconv.Itoa(resp.ErrCode)))
 	}
 	return &resp, nil
 }
@@ -1498,7 +1498,7 @@ func (c *Client) fetchPlaylistSongsV2(ctx context.Context, globalID string) ([]m
 		}
 		if len(entries) == 0 {
 			if page == 1 {
-				return nil, 0, fmt.Errorf("kugou playlist songs empty: %s", firstNonEmpty(resp.Error, resp.Message, strconv.Itoa(resp.ErrCode)))
+				return nil, 0, fmt.Errorf("kugou playlist songs empty: %s", util.FirstNonEmpty(resp.Error, resp.Message, strconv.Itoa(resp.ErrCode)))
 			}
 			break
 		}
@@ -1564,7 +1564,7 @@ func (c *Client) fetchLegacyPlaylistSongs(ctx context.Context, params map[string
 		}
 		if len(entries) == 0 {
 			if page == 1 {
-				return nil, fmt.Errorf("kugou legacy playlist empty: %s", firstNonEmpty(resp.Error, resp.Message, strconv.Itoa(resp.ErrCode)))
+				return nil, fmt.Errorf("kugou legacy playlist empty: %s", util.FirstNonEmpty(resp.Error, resp.Message, strconv.Itoa(resp.ErrCode)))
 			}
 			break
 		}
@@ -1646,20 +1646,20 @@ func convertPlaylistSongEntries(entries []map[string]any) []model.Song {
 }
 
 func convertPlaylistSongEntry(entry map[string]any) model.Song {
-	hash := normalizeHash(firstNonEmpty(
+	hash := normalizeHash(util.FirstNonEmpty(
 		valueString(entry["hash"]),
 		valueString(entry["audio_id"]),
 		valueString(entry["320hash"]),
 		valueString(entry["sqhash"]),
 	))
 	relateGoods := mapRelateGoods(entry["relate_goods"])
-	hash = firstNonEmpty(hash, normalizeHash(relateGoods["128"]), normalizeHash(relateGoods["320"]), normalizeHash(relateGoods["flac"]), normalizeHash(relateGoods["high"]))
+	hash = util.FirstNonEmpty(hash, normalizeHash(relateGoods["128"]), normalizeHash(relateGoods["320"]), normalizeHash(relateGoods["flac"]), normalizeHash(relateGoods["high"]))
 	albumInfo := mapValueAny(entry, "albuminfo")
-	albumID := firstNonEmpty(valueString(entry["album_id"]), valueString(albumInfo["id"]))
-	albumName := firstNonEmpty(valueString(entry["album_name"]), valueString(albumInfo["name"]))
+	albumID := util.FirstNonEmpty(valueString(entry["album_id"]), valueString(albumInfo["id"]))
+	albumName := util.FirstNonEmpty(valueString(entry["album_name"]), valueString(albumInfo["name"]))
 	singerInfo := mapSlice(entry["singerinfo"])
 	artistNames, singerIDs := extractSingerInfo(singerInfo)
-	artist := firstNonEmpty(strings.Join(artistNames, "、"), valueString(entry["author_name"]), valueString(entry["singername"]))
+	artist := util.FirstNonEmpty(strings.Join(artistNames, "、"), valueString(entry["author_name"]), valueString(entry["singername"]))
 	name := strings.TrimSpace(valueString(entry["songname"]))
 	if name == "" {
 		name = strings.TrimSpace(valueString(entry["name"]))
@@ -1681,25 +1681,25 @@ func convertPlaylistSongEntry(entry map[string]any) model.Song {
 			artist = parsedArtist
 		}
 	}
-	albumAudioID := firstNonEmpty(valueString(entry["album_audio_id"]), valueString(entry["mixsongid"]), valueString(entry["mix_song_id"]))
-	audioID := firstNonEmpty(valueString(entry["audio_id"]))
+	albumAudioID := util.FirstNonEmpty(valueString(entry["album_audio_id"]), valueString(entry["mixsongid"]), valueString(entry["mix_song_id"]))
+	audioID := util.FirstNonEmpty(valueString(entry["audio_id"]))
 	shareChain := resolveSongShareChain(albumAudioID, audioID)
 	bitrate := parseKugouInt(firstNonEmptyAny(entry["bitrate"], entry["bit_rate"]))
-	extName := firstNonEmpty(valueString(entry["extname"]), valueString(entry["ext_name"]))
+	extName := util.FirstNonEmpty(valueString(entry["extname"]), valueString(entry["ext_name"]))
 	if extName == "" {
 		extName = guessPlaylistEntryFormat(relateGoods)
 	}
-	cover := normalizeSizedCover(firstNonEmpty(valueString(entry["imgurl"]), valueString(entry["cover"]), valueString(entry["img"]), valueString(albumInfo["imgurl"])))
+	cover := normalizeSizedCover(util.FirstNonEmpty(valueString(entry["imgurl"]), valueString(entry["cover"]), valueString(entry["img"]), valueString(albumInfo["imgurl"])))
 	extra := map[string]string{
 		"hash":           hash,
 		"file_hash":      hash,
-		"hq_hash":        normalizeHash(firstNonEmpty(relateGoods["320"], valueString(entry["320hash"]))),
-		"sq_hash":        normalizeHash(firstNonEmpty(relateGoods["flac"], valueString(entry["sqhash"]))),
+		"hq_hash":        normalizeHash(util.FirstNonEmpty(relateGoods["320"], valueString(entry["320hash"]))),
+		"sq_hash":        normalizeHash(util.FirstNonEmpty(relateGoods["flac"], valueString(entry["sqhash"]))),
 		"res_hash":       normalizeHash(relateGoods["high"]),
 		"album_id":       albumID,
 		"album_audio_id": albumAudioID,
 		"audio_id":       audioID,
-		"mix_song_id":    firstNonEmpty(valueString(entry["mixsongid"]), valueString(entry["mix_song_id"])),
+		"mix_song_id":    util.FirstNonEmpty(valueString(entry["mixsongid"]), valueString(entry["mix_song_id"])),
 		"share_chain":    shareChain,
 		"singer_ids":     strings.Join(singerIDs, ","),
 		"privilege":      valueString(entry["privilege"]),
@@ -1707,13 +1707,13 @@ func convertPlaylistSongEntry(entry map[string]any) model.Song {
 	for level, qualityHash := range relateGoods {
 		switch level {
 		case "128":
-			extra["hash"] = firstNonEmpty(extra["hash"], qualityHash)
+			extra["hash"] = util.FirstNonEmpty(extra["hash"], qualityHash)
 		case "320":
-			extra["hq_hash"] = firstNonEmpty(extra["hq_hash"], qualityHash)
+			extra["hq_hash"] = util.FirstNonEmpty(extra["hq_hash"], qualityHash)
 		case "flac":
-			extra["sq_hash"] = firstNonEmpty(extra["sq_hash"], qualityHash)
+			extra["sq_hash"] = util.FirstNonEmpty(extra["sq_hash"], qualityHash)
 		case "high", "flac24bit":
-			extra["res_hash"] = firstNonEmpty(extra["res_hash"], qualityHash)
+			extra["res_hash"] = util.FirstNonEmpty(extra["res_hash"], qualityHash)
 		}
 		if size := valueString(relateGoodsSize(entry["relate_goods"], level)); size != "" {
 			extra[level+"_filesize"] = size
@@ -1788,10 +1788,10 @@ func extractSingerInfo(items []map[string]any) ([]string, []string) {
 	names := make([]string, 0, len(items))
 	ids := make([]string, 0, len(items))
 	for _, item := range items {
-		if name := strings.TrimSpace(firstNonEmpty(valueString(item["name"]), valueString(item["author_name"]))); name != "" {
+		if name := strings.TrimSpace(util.FirstNonEmpty(valueString(item["name"]), valueString(item["author_name"]))); name != "" {
 			names = append(names, name)
 		}
-		if id := strings.TrimSpace(firstNonEmpty(valueString(item["id"]), valueString(item["author_id"]), valueString(item["singerid"]))); id != "" {
+		if id := strings.TrimSpace(util.FirstNonEmpty(valueString(item["id"]), valueString(item["author_id"]), valueString(item["singerid"]))); id != "" {
 			ids = append(ids, id)
 		}
 	}
@@ -1849,7 +1849,7 @@ func playlistEntryPageKey(entries []map[string]any) string {
 	}
 	parts := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		parts = append(parts, firstNonEmpty(
+		parts = append(parts, util.FirstNonEmpty(
 			normalizeHash(valueString(entry["hash"])),
 			strings.TrimSpace(valueString(entry["mixsongid"])),
 			strings.TrimSpace(valueString(entry["mix_song_id"])),
@@ -1892,7 +1892,7 @@ func applyPlaylistSongMetadataFallback(playlist *model.Playlist, songs []model.S
 		return
 	}
 	if strings.TrimSpace(playlist.Name) == "" {
-		playlist.Name = strings.TrimSpace(firstNonEmpty(songs[0].Album, songs[0].Name))
+		playlist.Name = strings.TrimSpace(util.FirstNonEmpty(songs[0].Album, songs[0].Name))
 	}
 	if strings.TrimSpace(playlist.Cover) == "" {
 		playlist.Cover = strings.TrimSpace(songs[0].Cover)
@@ -1929,14 +1929,14 @@ func mergePlaylistSongs(primary, supplemental []model.Song) []model.Song {
 	}
 	index := make(map[string]model.Song, len(supplemental))
 	for _, song := range supplemental {
-		key := normalizeHash(firstNonEmpty(song.ID, song.Extra["hash"], song.Extra["file_hash"]))
+		key := normalizeHash(util.FirstNonEmpty(song.ID, song.Extra["hash"], song.Extra["file_hash"]))
 		if key == "" {
 			continue
 		}
 		index[key] = song
 	}
 	for i := range primary {
-		key := normalizeHash(firstNonEmpty(primary[i].ID, primary[i].Extra["hash"], primary[i].Extra["file_hash"]))
+		key := normalizeHash(util.FirstNonEmpty(primary[i].ID, primary[i].Extra["hash"], primary[i].Extra["file_hash"]))
 		if key == "" {
 			continue
 		}
@@ -1972,7 +1972,7 @@ func mergePlaylistSongs(primary, supplemental []model.Song) []model.Song {
 func findMatchingSearchSong(results []model.Song, primaryHash, albumID, name, artist string) *model.Song {
 	for i := range results {
 		candidate := &results[i]
-		candidateHash := normalizeHash(firstNonEmpty(candidate.Extra["hash"], candidate.ID))
+		candidateHash := normalizeHash(util.FirstNonEmpty(candidate.Extra["hash"], candidate.ID))
 		if primaryHash != "" && candidateHash != "" && candidateHash == primaryHash {
 			return candidate
 		}
@@ -2016,7 +2016,7 @@ func (c *Client) searchSongs(ctx context.Context, keyword string, limit int) ([]
 	}
 	results := make([]model.Song, 0, len(resp.Data.Lists))
 	for _, item := range resp.Data.Lists {
-		primaryHash := firstNonEmpty(item.FileHash, item.HQFileHash, item.SQFileHash, item.ResFileHash, item.TransParam.Ogg320Hash, item.TransParam.Ogg128Hash)
+		primaryHash := util.FirstNonEmpty(item.FileHash, item.HQFileHash, item.SQFileHash, item.ResFileHash, item.TransParam.Ogg320Hash, item.TransParam.Ogg128Hash)
 		if normalizeHash(primaryHash) == "" {
 			continue
 		}
@@ -2047,7 +2047,7 @@ func (c *Client) searchSongs(ctx context.Context, keyword string, limit int) ([]
 		if item.Duration > 0 && size > 0 {
 			bitrate = int(size * 8 / 1000 / int64(item.Duration))
 		}
-		singerIDs := formatKugouIDList(firstNonEmpty(formatAnyIDList(item.SingerID), formatAnyIDList(item.TransParam.SingerID)))
+		singerIDs := formatKugouIDList(util.FirstNonEmpty(formatAnyIDList(item.SingerID), formatAnyIDList(item.TransParam.SingerID)))
 		shareChain := resolveSongShareChain(formatAnyNumericString(item.MixSongID), formatAnyNumericString(item.AudioID))
 		song := model.Song{
 			Source:   "kugou",
@@ -2118,13 +2118,13 @@ func (c *Client) fetchTrackByShareChain(ctx context.Context, chain string) (*mod
 	extra := ensureSongExtra(song)
 	extra["share_chain"] = chain
 	if albumID := strings.TrimSpace(parsed.Query().Get("album_id")); albumID != "" {
-		song.AlbumID = firstNonEmpty(song.AlbumID, albumID)
-		extra["album_id"] = firstNonEmpty(extra["album_id"], albumID)
+		song.AlbumID = util.FirstNonEmpty(song.AlbumID, albumID)
+		extra["album_id"] = util.FirstNonEmpty(extra["album_id"], albumID)
 	}
 	if albumAudioID := strings.TrimSpace(parsed.Query().Get("album_audio_id")); albumAudioID != "" {
-		extra["album_audio_id"] = firstNonEmpty(extra["album_audio_id"], albumAudioID)
+		extra["album_audio_id"] = util.FirstNonEmpty(extra["album_audio_id"], albumAudioID)
 	}
-	song.Link = buildShareTrackLink(chain, song.ID, song.AlbumID, firstNonEmpty(extra["album_audio_id"], strings.TrimSpace(parsed.Query().Get("album_audio_id"))))
+	song.Link = buildShareTrackLink(chain, song.ID, song.AlbumID, util.FirstNonEmpty(extra["album_audio_id"], strings.TrimSpace(parsed.Query().Get("album_audio_id"))))
 	return song, nil
 }
 
@@ -2340,9 +2340,9 @@ func buildDownloadPlans(song *model.Song, requested platform.Quality) []kugouDow
 	appendPlan(extra["hq_hash"], platform.QualityHigh, "mp3", parseKugouInt64(extra["320_filesize"]), 320)
 	appendPlan(extra["ogg_320_hash"], platform.QualityHigh, "ogg", parseKugouInt64(extra["ogg_320_filesize"]), 320)
 	appendPlan(
-		firstNonEmpty(extra["file_hash"], extra["hash"], song.ID),
+		util.FirstNonEmpty(extra["file_hash"], extra["hash"], song.ID),
 		platform.QualityStandard,
-		firstNonEmpty(song.Ext, "mp3"),
+		util.FirstNonEmpty(song.Ext, "mp3"),
 		choosePositive(parseKugouInt64(extra["128_filesize"]), song.Size),
 		choosePositiveInt(song.Bitrate, 128),
 	)
@@ -2433,7 +2433,7 @@ func (c *Client) resolveConceptSongURLNew(song *model.Song, plan kugouDownloadPl
 		if trackerURL == "" {
 			continue
 		}
-		extName := strings.TrimSpace(firstNonEmpty(valueString(entry["extname"]), valueString(entry["ext_name"]), valueString(entry["format"])))
+		extName := strings.TrimSpace(util.FirstNonEmpty(valueString(entry["extname"]), valueString(entry["ext_name"]), valueString(entry["format"])))
 		if extName == "" {
 			extName = detectExtFromURL(trackerURL)
 		}

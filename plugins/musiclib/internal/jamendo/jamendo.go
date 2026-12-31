@@ -10,8 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/model"
-	utils "github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/request"
 	"math/rand"
 	"net/http"
 	"net/url"
@@ -19,6 +17,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/liuran001/MusicBot-Go/bot/util"
+	"github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/model"
+	utils "github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/request"
 )
 
 const (
@@ -514,8 +516,8 @@ func buildSong(item jamendoTrackItem, meta jamendoTrackMeta) *model.Song {
 		Source:   "jamendo",
 		ID:       trackID,
 		Name:     item.Name,
-		Artist:   firstNonEmpty(strings.TrimSpace(item.Artist.Name), strings.TrimSpace(meta.ArtistName)),
-		Album:    firstNonEmpty(strings.TrimSpace(item.Album.Name), strings.TrimSpace(meta.AlbumName)),
+		Artist:   util.FirstNonEmpty(strings.TrimSpace(item.Artist.Name), strings.TrimSpace(meta.ArtistName)),
+		Album:    util.FirstNonEmpty(strings.TrimSpace(item.Album.Name), strings.TrimSpace(meta.AlbumName)),
 		AlbumID:  albumID,
 		Duration: item.Duration,
 		Ext:      ext,
@@ -551,15 +553,6 @@ func pickBestQuality(streams map[string]string) (string, string) {
 func pickJamendoDescription(desc map[string]string) string {
 	for _, key := range []string{"en", "fr", "de", "es", "it", "ru", "pt", "pl"} {
 		if value := strings.TrimSpace(desc[key]); value != "" {
-			return value
-		}
-	}
-	return ""
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value = strings.TrimSpace(value); value != "" {
 			return value
 		}
 	}

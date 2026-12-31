@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	"github.com/mymmrac/telego"
 )
 
@@ -396,41 +397,26 @@ func (h *GuestModeHandler) runGuestRecognize(ctx context.Context, b *telego.Bot,
 }
 
 func (h *GuestModeHandler) guestDefaultPlatform(ctx context.Context, userID int64) string {
-	platformName := strings.TrimSpace(h.DefaultPlatform)
-	if platformName == "" && h.SearchHandler != nil {
-		platformName = strings.TrimSpace(h.SearchHandler.DefaultPlatform)
+	stored, _ := storedDefaults(ctx, h.repo(), 0, userID)
+	configured := h.DefaultPlatform
+	if h.SearchHandler != nil {
+		configured = util.FirstNonEmpty(configured, h.SearchHandler.DefaultPlatform)
 	}
-	if platformName == "" {
-		platformName = "netease"
-	}
-	if repo := h.repo(); repo != nil && userID != 0 {
-		if settings, err := repo.GetUserSettings(ctx, userID); err == nil && settings != nil && strings.TrimSpace(settings.DefaultPlatform) != "" {
-			platformName = settings.DefaultPlatform
-		}
-	}
-	return platformName
+	return util.FirstNonEmpty(stored, configured, builtinDefaultPlatform)
 }
 
 func (h *GuestModeHandler) guestDefaultQualityForScope(ctx context.Context, userID, chatID int64, isGroup bool) string {
-	qualityValue := strings.TrimSpace(h.DefaultQuality)
-	if qualityValue == "" && h.Music != nil {
-		qualityValue = strings.TrimSpace(h.Music.DefaultQuality)
+	if !isGroup {
+		chatID = 0
+	} else if chatID == 0 {
+		userID = 0
 	}
-	if qualityValue == "" {
-		qualityValue = "hires"
+	_, stored := storedDefaults(ctx, h.repo(), chatID, userID)
+	configured := h.DefaultQuality
+	if h.Music != nil {
+		configured = util.FirstNonEmpty(configured, h.Music.DefaultQuality)
 	}
-	if repo := h.repo(); repo != nil {
-		if isGroup && chatID != 0 {
-			if settings, err := repo.GetGroupSettings(ctx, chatID); err == nil && settings != nil && strings.TrimSpace(settings.DefaultQuality) != "" {
-				qualityValue = settings.DefaultQuality
-			}
-		} else if userID != 0 {
-			if settings, err := repo.GetUserSettings(ctx, userID); err == nil && settings != nil && strings.TrimSpace(settings.DefaultQuality) != "" {
-				qualityValue = settings.DefaultQuality
-			}
-		}
-	}
-	return qualityValue
+	return util.FirstNonEmpty(stored, configured, builtinDefaultQuality)
 }
 
 func guestRequester(message *telego.Message) (int64, string) {

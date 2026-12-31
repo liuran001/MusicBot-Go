@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	"github.com/skip2/go-qrcode"
 )
 
@@ -373,7 +374,7 @@ func buildNeteaseQRUpdate(resp *neteaseQRCheckResponse) platform.QRLoginUpdate {
 		update.Final = true
 	default:
 		update.State = "pending"
-		update.Message = firstNonEmptyNetease(resp.Message, fmt.Sprintf("二维码状态码: %d", resp.Code))
+		update.Message = util.FirstNonEmpty(resp.Message, fmt.Sprintf("二维码状态码: %d", resp.Code))
 	}
 	update.Caption = update.Message
 	return update
@@ -489,15 +490,6 @@ func mustParseHexBigInt(value string) *big.Int {
 		panic("invalid netease rsa modulus")
 	}
 	return parsed
-}
-
-func firstNonEmptyNetease(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return strings.TrimSpace(value)
-		}
-	}
-	return ""
 }
 
 const (

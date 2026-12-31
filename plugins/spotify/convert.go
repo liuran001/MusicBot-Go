@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
 // convertArtists maps Spotify artists to the unified type.
@@ -182,7 +183,7 @@ func convertPathfinderAlbumAsPlaylist(a pathfinderAlbum) *platform.Playlist {
 
 func convertPathfinderPlaylist(p pathfinderPlaylist) *platform.Playlist {
 	playlistID := pathfinderID(p.ID, p.URI)
-	creator := firstNonEmptyString(p.OwnerV2.Data.DisplayName, p.OwnerV2.Data.Name, p.OwnerV2.Data.Username)
+	creator := util.FirstNonEmpty(p.OwnerV2.Data.DisplayName, p.OwnerV2.Data.Name, p.OwnerV2.Data.Username)
 	pl := &platform.Playlist{
 		ID:          playlistID,
 		Platform:    platformName,
@@ -288,15 +289,6 @@ func firstPositiveInt(values ...int) int {
 		}
 	}
 	return 0
-}
-
-func firstNonEmptyString(values ...string) string {
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			return trimmed
-		}
-	}
-	return ""
 }
 
 // parseReleaseYear extracts the leading year from a Spotify release_date

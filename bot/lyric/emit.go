@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
 // tokenToLRC flattens token lines to line-timed LRC. Mirrors tokenToLrc.
@@ -104,8 +106,8 @@ func tokenToLysDocument(token string, p Payload, lyric, tlyric, roma string) str
 		return ""
 	}
 	meta := extractLRCMetadata(lyric, tlyric, roma)
-	musicName := firstNonEmpty(p.MusicName, meta["ti"])
-	artists := firstNonEmpty(p.Artist, meta["ar"])
+	musicName := util.FirstNonEmpty(p.MusicName, meta["ti"])
+	artists := util.FirstNonEmpty(p.Artist, meta["ar"])
 	by := meta["by"]
 
 	var out []string
@@ -127,8 +129,8 @@ func tokenToElrc(token string, p Payload, lyric, tlyric, roma string) string {
 		return ""
 	}
 	meta := extractLRCMetadata(lyric, tlyric, roma)
-	musicName := firstNonEmpty(p.MusicName, meta["ti"])
-	artists := firstNonEmpty(p.Artist, meta["ar"])
+	musicName := util.FirstNonEmpty(p.MusicName, meta["ti"])
+	artists := util.FirstNonEmpty(p.Artist, meta["ar"])
 	by := meta["by"]
 
 	var out []string
@@ -450,15 +452,6 @@ func extractLRCMetadata(tracks ...string) map[string]string {
 		}
 	}
 	return meta
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
 }
 
 func itoa(v int) string {

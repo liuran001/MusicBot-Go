@@ -11,6 +11,7 @@ import (
 	botpkg "github.com/liuran001/MusicBot-Go/bot"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
 	"github.com/liuran001/MusicBot-Go/bot/telegram"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	"github.com/mymmrac/telego"
 )
 
@@ -435,29 +436,8 @@ func (h *PlaylistHandler) buildPlaylistPage(ctx context.Context, tracks []platfo
 }
 
 func (h *PlaylistHandler) resolveDefaultQuality(ctx context.Context, message *telego.Message, userID int64) string {
-	qualityValue := strings.TrimSpace(h.DefaultQuality)
-	if qualityValue == "" {
-		qualityValue = "hires"
-	}
-	if h.Repo == nil {
-		return qualityValue
-	}
-	if message != nil && message.Chat.Type != "private" {
-		if settings, err := h.Repo.GetGroupSettings(ctx, message.Chat.ID); err == nil && settings != nil {
-			if strings.TrimSpace(settings.DefaultQuality) != "" {
-				qualityValue = settings.DefaultQuality
-			}
-		}
-		return qualityValue
-	}
-	if userID != 0 {
-		if settings, err := h.Repo.GetUserSettings(ctx, userID); err == nil && settings != nil {
-			if strings.TrimSpace(settings.DefaultQuality) != "" {
-				qualityValue = settings.DefaultQuality
-			}
-		}
-	}
-	return qualityValue
+	_, stored := storedDefaults(ctx, h.Repo, messageGroupID(message), userID)
+	return util.FirstNonEmpty(stored, h.DefaultQuality, builtinDefaultQuality)
 }
 
 func (h *PlaylistHandler) pageSize() int {

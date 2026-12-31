@@ -8,6 +8,8 @@ import (
 	"math"
 	"regexp"
 	"strings"
+
+	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
 // krcLineRe matches a KRC lyric line "[lineStartMs,lineDurMs]rest".
@@ -180,8 +182,8 @@ func tokenToKRC(token, lrc string, p Payload, translation, roma string) string {
 	var out []string
 	meta := extractLRCMetadata(lrc)
 	for _, field := range []struct{ key, value string }{
-		{"ti", firstNonEmpty(p.MusicName, meta["ti"])},
-		{"ar", firstNonEmpty(p.Artist, meta["ar"])},
+		{"ti", util.FirstNonEmpty(p.MusicName, meta["ti"])},
+		{"ar", util.FirstNonEmpty(p.Artist, meta["ar"])},
 		{"al", p.Album},
 	} {
 		if field.value != "" {

@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
 // Second verification of a QR login (error_code=2046). The official component is
@@ -205,7 +207,7 @@ func (c *Client) forwardVerify(ctx context.Context, qr *sodaQR, request sodaVeri
 	for name, value := range request.Headers {
 		req.Header.Set(name, value)
 	}
-	if csrf := firstNonEmptyString(qr.cookies.get("passport_csrf_token"), qr.cookies.get("passport_csrf_token_default")); csrf != "" {
+	if csrf := util.FirstNonEmpty(qr.cookies.get("passport_csrf_token"), qr.cookies.get("passport_csrf_token_default")); csrf != "" {
 		req.Header.Set("x-tt-passport-csrf-token", csrf)
 	}
 	req.Header.Set("Cookie", qr.cookies.String())

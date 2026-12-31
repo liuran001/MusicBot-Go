@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	"github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/model"
 	utils "github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/request"
 )
@@ -142,7 +143,7 @@ func (m *Migu) searchPlaylists(keyword string, page, limit int) ([]model.Playlis
 		}
 		trackCount, _ := strconv.Atoi(item.MusicNum)
 		playCount, _ := strconv.Atoi(item.PlayNum)
-		cover := firstNonEmpty(item.MusicListPicURL, pickMiguImage(item.ImgItems))
+		cover := util.FirstNonEmpty(item.MusicListPicURL, pickMiguImage(item.ImgItems))
 
 		playlists = append(playlists, model.Playlist{
 			Source:     "migu",
@@ -151,12 +152,12 @@ func (m *Migu) searchPlaylists(keyword string, page, limit int) ([]model.Playlis
 			Cover:      cover,
 			TrackCount: trackCount,
 			PlayCount:  playCount,
-			Creator:    firstNonEmpty(item.UserName, item.OwnerName),
+			Creator:    util.FirstNonEmpty(item.UserName, item.OwnerName),
 			Link:       miguPlaylistLink(playlistID),
 			Extra: map[string]string{
 				"type":          "playlist",
 				"playlist_id":   playlistID,
-				"resource_type": firstNonEmpty(item.ResourceType, "2021"),
+				"resource_type": util.FirstNonEmpty(item.ResourceType, "2021"),
 			},
 		})
 	}
@@ -219,7 +220,7 @@ func (m *Migu) GetPlaylistSongs(id string) ([]model.Song, error) {
 				continue
 			}
 
-			key := firstNonEmpty(song.Extra["content_id"], item.ContentID, song.ID, item.CopyrightID)
+			key := util.FirstNonEmpty(song.Extra["content_id"], item.ContentID, song.ID, item.CopyrightID)
 			if key == "" {
 				key = song.Name + "|" + song.Artist
 			}

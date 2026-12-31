@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	"github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/model"
 )
 
@@ -48,7 +49,7 @@ func miguAccountToken(cookie string) string {
 }
 
 func (m *Migu) fetchListenInfo(contentID, copyrightID, songID, albumID, resourceType, toneFlag string) (*miguListenResponse, error) {
-	params := url.Values{"netType": {"01"}, "resourceType": {firstNonEmpty(resourceType, "2")}, "contentId": {strings.TrimSpace(contentID)}, "toneFlag": {firstNonEmpty(toneFlag, "PQ")}}
+	params := url.Values{"netType": {"01"}, "resourceType": {util.FirstNonEmpty(resourceType, "2")}, "contentId": {strings.TrimSpace(contentID)}, "toneFlag": {util.FirstNonEmpty(toneFlag, "PQ")}}
 	for key, value := range map[string]string{"copyrightId": copyrightID, "songId": songID, "albumId": albumID} {
 		if value != "" {
 			params.Set(key, value)

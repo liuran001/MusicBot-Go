@@ -15,6 +15,7 @@ import (
 
 	"github.com/liuran001/MusicBot-Go/bot/download"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
 // Public search of the in-car client and the web media-player endpoint. Neither
@@ -367,7 +368,7 @@ func (c *Client) fetchMediaPlayer(ctx context.Context, trackID string, quality p
 	}
 	playInfos := make([]sodaPlayInfo, 0, len(model.VideoList))
 	for _, entry := range model.VideoList {
-		mainURL := firstNonEmptyString(entry.MainURL, entry.BackupURL)
+		mainURL := util.FirstNonEmpty(entry.MainURL, entry.BackupURL)
 		if mainURL == "" {
 			continue
 		}
@@ -407,7 +408,7 @@ func (c *Client) downloadInfoFrom(playInfos []sodaPlayInfo, trackID string, qual
 	if c.logger != nil {
 		c.logger.Debug("soda: selected play info", "track_id", trackID, "quality_label", playInfo.Quality, "format", playInfo.Format, "bitrate", playInfo.Bitrate, "size", playInfo.Size, "requested_quality", quality.String())
 	}
-	rawURL := firstNonEmptyString(playInfo.MainPlayURL, playInfo.BackupPlayURL)
+	rawURL := util.FirstNonEmpty(playInfo.MainPlayURL, playInfo.BackupPlayURL)
 	if rawURL == "" {
 		return nil
 	}
@@ -424,7 +425,7 @@ func (c *Client) downloadInfoFrom(playInfos []sodaPlayInfo, trackID string, qual
 		CandidateURLs: candidates,
 		Headers:       sodaMediaHeaders(playInfo.PlayAuth),
 		Size:          playInfo.Size,
-		Format:        firstNonEmptyString(strings.ToLower(playInfo.Format), "m4a"),
+		Format:        util.FirstNonEmpty(strings.ToLower(playInfo.Format), "m4a"),
 		Bitrate:       bitrate,
 		Quality:       mapSodaQuality(playInfo, bitrate),
 		Downloader:    c.DownloadAndDecrypt,

@@ -19,6 +19,7 @@ import (
 
 	"github.com/liuran001/MusicBot-Go/bot"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
 func newSodaTestClient(serverURL string) *Client {
@@ -186,8 +187,8 @@ func TestClientGetAlbumHonorsOffsetLimitAndTrackCount(t *testing.T) {
 		ID:          encodeAlbumCollectionID("ab1"),
 		Platform:    "soda",
 		Title:       album.Title,
-		Description: firstNonEmptyString(album.Description, "专辑"),
-		Creator:     firstNonEmptyString(joinSodaArtistNames(album.Artists), "汽水音乐"),
+		Description: util.FirstNonEmpty(album.Description, "专辑"),
+		Creator:     util.FirstNonEmpty(joinSodaArtistNames(album.Artists), "汽水音乐"),
 		TrackCount:  maxInt(album.TrackCount, len(tracks)),
 		Tracks:      tracks,
 	}

@@ -220,7 +220,7 @@ func (h *LyricHandler) searchFirstTrackForLyric(ctx context.Context, message *te
 		return "", "", false
 	}
 
-	primaryPlatform := h.resolveDefaultPlatform(ctx, message)
+	primaryPlatform := defaultPlatformFor(ctx, h.Repo, message, h.DefaultPlatform)
 	fallbackPlatform := strings.TrimSpace(h.FallbackPlatform)
 	if fallbackPlatform == "" {
 		fallbackPlatform = "netease"
@@ -247,34 +247,6 @@ func (h *LyricHandler) searchFirstTrackForLyric(ctx context.Context, message *te
 		return "", "", false
 	}
 	return resolvedPlatform, first.ID, true
-}
-
-// resolveDefaultPlatform resolves the lyric search platform: configured default,
-// then group/user settings from the repository (mirroring the search handler).
-func (h *LyricHandler) resolveDefaultPlatform(ctx context.Context, message *telego.Message) string {
-	platformName := strings.TrimSpace(h.DefaultPlatform)
-	if platformName == "" {
-		platformName = "netease"
-	}
-	if h.Repo == nil || message == nil {
-		return platformName
-	}
-	if message.Chat.Type != "private" {
-		if settings, err := h.Repo.GetGroupSettings(ctx, message.Chat.ID); err == nil && settings != nil {
-			if strings.TrimSpace(settings.DefaultPlatform) != "" {
-				platformName = settings.DefaultPlatform
-			}
-		}
-		return platformName
-	}
-	if message.From != nil {
-		if settings, err := h.Repo.GetUserSettings(ctx, message.From.ID); err == nil && settings != nil {
-			if strings.TrimSpace(settings.DefaultPlatform) != "" {
-				platformName = settings.DefaultPlatform
-			}
-		}
-	}
-	return platformName
 }
 
 // parseTrailingLyricFormatExplicit is parseTrailingLyricFormat plus an explicit

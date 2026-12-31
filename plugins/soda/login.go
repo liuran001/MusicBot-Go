@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
 // The login belongs to the desktop client. A session that shows up with another
@@ -144,7 +146,7 @@ func (j sodaCookies) String() string {
 
 // session identifies the login the cookies belong to.
 func (j sodaCookies) session() string {
-	return firstNonEmptyString(j.get("sessionid"), j.get("sessionid_ss"))
+	return util.FirstNonEmpty(j.get("sessionid"), j.get("sessionid_ss"))
 }
 
 func sodaCookiePairs(header string) sodaCookies {
@@ -594,7 +596,7 @@ func (c *Client) fetchProfile(ctx context.Context, cookie string, device sodaDev
 	}
 	profile := &sodaProfile{
 		UserID:   strings.Trim(string(info.ID), `" `),
-		Nickname: firstNonEmptyString(info.Nickname, info.PublicName, "汽水音乐用户"),
+		Nickname: util.FirstNonEmpty(info.Nickname, info.PublicName, "汽水音乐用户"),
 	}
 	if profile.UserID == "" || strings.Trim(profile.UserID, "0123456789") != "" || profile.UserID == "0" {
 		return nil, &sodaAPIError{Code: 1000016, field: "missing_profile"}

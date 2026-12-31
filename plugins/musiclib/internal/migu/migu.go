@@ -9,13 +9,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/model"
-	utils "github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/request"
 	"net/http"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/liuran001/MusicBot-Go/bot/util"
+	"github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/model"
+	utils "github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/request"
 )
 
 const (
@@ -87,12 +89,12 @@ func (m *Migu) fetchPlaylistInfo(id string) (*model.Playlist, error) {
 	}
 
 	info := resp.Resource[0]
-	playlistID = firstNonEmpty(info.MusicListID, playlistID)
+	playlistID = util.FirstNonEmpty(info.MusicListID, playlistID)
 	playlist := &model.Playlist{
 		Source:      "migu",
 		ID:          playlistID,
-		Name:        firstNonEmpty(info.Title, playlistID),
-		Cover:       firstNonEmpty(info.OriginalImgURL, info.ImgItem.Img, info.ImgItem.WebpImg, info.ImgItem.ImgOri),
+		Name:        util.FirstNonEmpty(info.Title, playlistID),
+		Cover:       util.FirstNonEmpty(info.OriginalImgURL, info.ImgItem.Img, info.ImgItem.WebpImg, info.ImgItem.ImgOri),
 		TrackCount:  info.MusicNum,
 		PlayCount:   info.OpNumItem.PlayNum,
 		Creator:     info.OwnerName,
@@ -101,7 +103,7 @@ func (m *Migu) fetchPlaylistInfo(id string) (*model.Playlist, error) {
 		Extra: map[string]string{
 			"type":          "playlist",
 			"playlist_id":   playlistID,
-			"resource_type": firstNonEmpty(info.ResourceType, "2021"),
+			"resource_type": util.FirstNonEmpty(info.ResourceType, "2021"),
 		},
 	}
 
@@ -203,7 +205,7 @@ func (m *Migu) fetchAlbumDetail(id string) (*model.Playlist, []model.Song, error
 	}
 
 	info := resp.Resource[0]
-	albumID = firstNonEmpty(strings.TrimSpace(info.AlbumID), albumID)
+	albumID = util.FirstNonEmpty(strings.TrimSpace(info.AlbumID), albumID)
 	trackCount, _ := strconv.Atoi(strings.TrimSpace(info.TotalCount))
 	if trackCount == 0 {
 		if totalSongs > 0 {
@@ -225,7 +227,7 @@ func (m *Migu) fetchAlbumDetail(id string) (*model.Playlist, []model.Song, error
 		Extra: map[string]string{
 			"type":            "album",
 			"album_id":        albumID,
-			"resource_type":   firstNonEmpty(strings.TrimSpace(info.ResourceType), "2003"),
+			"resource_type":   util.FirstNonEmpty(strings.TrimSpace(info.ResourceType), "2003"),
 			"publish_time":    strings.TrimSpace(info.PublishTime),
 			"publish_date":    strings.TrimSpace(info.PublishDate),
 			"publish_corp":    strings.TrimSpace(info.PublishCorp),
@@ -298,7 +300,7 @@ func (m *Migu) fetchAlbumSongs(id string) ([]model.Song, int, error) {
 				continue
 			}
 
-			key := firstNonEmpty(song.Extra["content_id"], item.ContentID, song.ID, item.CopyrightID)
+			key := util.FirstNonEmpty(song.Extra["content_id"], item.ContentID, song.ID, item.CopyrightID)
 			if key == "" {
 				key = song.Name + "|" + song.Artist
 			}
@@ -423,12 +425,12 @@ func (m *Migu) convertItemToSong(item MiguSongItem) *model.Song {
 	for _, artist := range artists {
 		artistNames = append(artistNames, artist.Name)
 	}
-	songName := firstNonEmpty(strings.TrimSpace(item.Name), strings.TrimSpace(item.SongName))
+	songName := util.FirstNonEmpty(strings.TrimSpace(item.Name), strings.TrimSpace(item.SongName))
 	albumName := strings.TrimSpace(item.Album)
 	albumID := strings.TrimSpace(item.AlbumID)
 	if len(item.Albums) > 0 && strings.TrimSpace(item.Albums[0].Name) != "" {
 		albumName = strings.TrimSpace(item.Albums[0].Name)
-		albumID = firstNonEmpty(strings.TrimSpace(item.Albums[0].ID), albumID)
+		albumID = util.FirstNonEmpty(strings.TrimSpace(item.Albums[0].ID), albumID)
 	}
 
 	rateFormats := collectMiguFormats(item)
@@ -448,9 +450,9 @@ func (m *Migu) convertItemToSong(item MiguSongItem) *model.Song {
 		sizeStr := firstNonZeroString(fmtItem.AndroidSize, fmtItem.ASize, fmtItem.Size, fmtItem.ISize)
 		sizeVal, _ := strconv.ParseInt(sizeStr, 10, 64)
 
-		ext := firstNonEmpty(fmtItem.AndroidFileType, fmtItem.FileType)
+		ext := util.FirstNonEmpty(fmtItem.AndroidFileType, fmtItem.FileType)
 		if ext == "" {
-			ext = miguFormatExt(fmtItem.FormatType, firstNonEmpty(fmtItem.AFormat, fmtItem.IFormat))
+			ext = miguFormatExt(fmtItem.FormatType, util.FirstNonEmpty(fmtItem.AFormat, fmtItem.IFormat))
 		}
 
 		if duration == 0 && sizeVal > 0 {
@@ -494,9 +496,9 @@ func (m *Migu) convertItemToSong(item MiguSongItem) *model.Song {
 		bitrate = int(bestInfo.size * 8 / 1000 / duration)
 	}
 
-	coverURL := normalizeMiguImageURL(firstNonEmpty(pickMiguImage(item.ImgItems), pickMiguImage(item.AlbumImgs), item.Img1, item.Img2, item.Img3))
+	coverURL := normalizeMiguImageURL(util.FirstNonEmpty(pickMiguImage(item.ImgItems), pickMiguImage(item.AlbumImgs), item.Img1, item.Img2, item.Img3))
 
-	linkID := firstNonEmpty(item.ContentID, item.CopyrightID)
+	linkID := util.FirstNonEmpty(item.ContentID, item.CopyrightID)
 	extra := map[string]string{
 		"content_id":    item.ContentID,
 		"resource_type": bestFormat.ResourceType,
@@ -683,13 +685,4 @@ func miguAlbumLink(id string) string {
 
 func miguPlaylistLink(id string) string {
 	return fmt.Sprintf("https://music.migu.cn/v5/#/playlist?playlistId=%s&playlistType=ordinary", id)
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
 }

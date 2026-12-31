@@ -14,6 +14,7 @@ import (
 
 	"github.com/guohuiyuan/music-lib/model"
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
 const (
@@ -47,10 +48,10 @@ func newConceptVerificationChallenge(eventID string, state conceptSession, song 
 	if eventID == "" || song == nil {
 		return nil
 	}
-	albumID := firstNonEmpty(song.AlbumID, "0")
+	albumID := util.FirstNonEmpty(song.AlbumID, "0")
 	albumAudioID := ""
 	if song.Extra != nil {
-		albumID = firstNonEmpty(song.Extra["album_id"], song.AlbumID, "0")
+		albumID = util.FirstNonEmpty(song.Extra["album_id"], song.AlbumID, "0")
 		albumAudioID = strings.TrimSpace(song.Extra["album_audio_id"])
 	}
 	return &conceptVerificationChallenge{

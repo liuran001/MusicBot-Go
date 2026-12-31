@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	"github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/model"
 	utils "github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/request"
 )
@@ -162,9 +163,9 @@ func (j *Joox) fetchPlaylistPageDataFromURL(playlistID string, pageURL string) (
 		return nil, nil, errors.New("playlist has no songs")
 	}
 
-	playlistID = normalizeJooxID(firstNonEmpty(detail.ID, detail.ListID, detail.PlaylistID, playlistID))
-	name := firstNonEmpty(detail.Name, detail.Title, detail.PlaylistName, playlistID)
-	cover := firstNonEmpty(detail.ImgSrc, detail.Cover, detail.Image, detail.Pic)
+	playlistID = normalizeJooxID(util.FirstNonEmpty(detail.ID, detail.ListID, detail.PlaylistID, playlistID))
+	name := util.FirstNonEmpty(detail.Name, detail.Title, detail.PlaylistName, playlistID)
+	cover := util.FirstNonEmpty(detail.ImgSrc, detail.Cover, detail.Image, detail.Pic)
 	trackCount = firstNonZero(trackCount, detail.TrackCount, detail.TotalCount, detail.TotalCountCamel, detail.ListCount, len(tracks))
 
 	playlist := &model.Playlist{
@@ -173,8 +174,8 @@ func (j *Joox) fetchPlaylistPageDataFromURL(playlistID string, pageURL string) (
 		Name:        name,
 		Cover:       cover,
 		TrackCount:  trackCount,
-		Creator:     firstNonEmpty(detail.Creator, detail.CreatorName, detail.UserName, detail.NickName, detail.OwnerName, detail.Author, detail.AuthorName, detail.User.Name, detail.User.UserName, detail.User.NickName, detail.User.Nick, detail.Owner.Name, detail.Owner.UserName, detail.Owner.NickName, detail.Owner.Nick, detail.CreatorInfo.Name, detail.CreatorInfo.UserName, detail.CreatorInfo.NickName, detail.CreatorInfo.Nick),
-		Description: firstNonEmpty(detail.Description, detail.Intro, detail.Desc),
+		Creator:     util.FirstNonEmpty(detail.Creator, detail.CreatorName, detail.UserName, detail.NickName, detail.OwnerName, detail.Author, detail.AuthorName, detail.User.Name, detail.User.UserName, detail.User.NickName, detail.User.Nick, detail.Owner.Name, detail.Owner.UserName, detail.Owner.NickName, detail.Owner.Nick, detail.CreatorInfo.Name, detail.CreatorInfo.UserName, detail.CreatorInfo.NickName, detail.CreatorInfo.Nick),
+		Description: util.FirstNonEmpty(detail.Description, detail.Intro, detail.Desc),
 		Link:        pageURL,
 		Extra: map[string]string{
 			"type":        "playlist",
@@ -249,9 +250,9 @@ func (j *Joox) fetchAlbumDetail(id string) (*model.Playlist, []model.Song, error
 			ID:       songID,
 			Name:     item.Name,
 			Artist:   joinJooxArtists(item.ArtistList),
-			Album:    firstNonEmpty(item.AlbumName, albumData.Title),
+			Album:    util.FirstNonEmpty(item.AlbumName, albumData.Title),
 			Duration: item.PlayDuration,
-			Cover:    firstNonEmpty(pickJooxImage(item.Images), strings.TrimSpace(albumData.ImgSrc)),
+			Cover:    util.FirstNonEmpty(pickJooxImage(item.Images), strings.TrimSpace(albumData.ImgSrc)),
 			Link:     fmt.Sprintf("https://www.joox.com/hk/single/%s", songID),
 			Extra: map[string]string{
 				"songid":   songID,
@@ -470,15 +471,6 @@ func jooxPlaylistLinks(id string) []string {
 	}
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
-}
-
 func firstNonZero(values ...int) int {
 	for _, value := range values {
 		if value > 0 {
@@ -499,7 +491,7 @@ func jooxSongFromTrack(item jooxAlbumTrack, fallbackAlbum, fallbackCover, fallba
 		artists = item.ArtistListCamel
 	}
 
-	albumID := normalizeJooxID(firstNonEmpty(item.AlbumID, item.AlbumIDCamel, fallbackAlbumID))
+	albumID := normalizeJooxID(util.FirstNonEmpty(item.AlbumID, item.AlbumIDCamel, fallbackAlbumID))
 	extra := map[string]string{
 		"songid": songID,
 	}
@@ -510,12 +502,12 @@ func jooxSongFromTrack(item jooxAlbumTrack, fallbackAlbum, fallbackCover, fallba
 	return &model.Song{
 		Source:   "joox",
 		ID:       songID,
-		Name:     firstNonEmpty(item.Name, item.Title, "Unknown"),
-		Artist:   firstNonEmpty(joinJooxArtists(artists), "Unknown"),
-		Album:    firstNonEmpty(item.AlbumName, item.AlbumNameCamel, fallbackAlbum),
+		Name:     util.FirstNonEmpty(item.Name, item.Title, "Unknown"),
+		Artist:   util.FirstNonEmpty(joinJooxArtists(artists), "Unknown"),
+		Album:    util.FirstNonEmpty(item.AlbumName, item.AlbumNameCamel, fallbackAlbum),
 		AlbumID:  albumID,
 		Duration: firstNonZero(item.PlayDuration, item.PlayDurationCamel, item.Duration),
-		Cover:    firstNonEmpty(pickJooxImage(item.Images), item.ImgSrc, item.Cover, item.Image, item.Pic, fallbackCover),
+		Cover:    util.FirstNonEmpty(pickJooxImage(item.Images), item.ImgSrc, item.Cover, item.Image, item.Pic, fallbackCover),
 		Link:     fmt.Sprintf("https://www.joox.com/hk/single/%s", songID),
 		Extra:    extra,
 	}

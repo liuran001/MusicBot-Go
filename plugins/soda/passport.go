@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	"github.com/skip2/go-qrcode"
 )
 
@@ -322,7 +323,7 @@ func (c *Client) createQR(ctx context.Context) (*sodaQR, error) {
 		}
 	}
 	if qr.token == "" || len(qr.image) == 0 {
-		return nil, fmt.Errorf("汽水音乐登录二维码暂时不可用（HTTP %d，错误码 %s）", resp.status, firstNonEmptyString(resp.text("error_code"), "无"))
+		return nil, fmt.Errorf("汽水音乐登录二维码暂时不可用（HTTP %d，错误码 %s）", resp.status, util.FirstNonEmpty(resp.text("error_code"), "无"))
 	}
 	return qr, nil
 }
@@ -375,7 +376,7 @@ func (c *Client) checkQR(ctx context.Context, qr *sodaQR) (sodaQRResult, error) 
 	}
 	qr.cookies.merge(resp.cookies())
 
-	code := firstNonEmptyString(resp.text("error_code"), sodaText(resp.body["error_code"]), "0")
+	code := util.FirstNonEmpty(resp.text("error_code"), sodaText(resp.body["error_code"]), "0")
 	switch code {
 	case "0":
 		qr.rateLimited = 0
@@ -392,7 +393,7 @@ func (c *Client) checkQR(ctx context.Context, qr *sodaQR) (sodaQRResult, error) 
 		}
 		return pending(sodaQRRateLimitDelay)
 	default:
-		description := firstNonEmptyString(resp.text("description"), resp.text("error_msg"), sodaText(resp.body["message"]), "汽水扫码登录失败")
+		description := util.FirstNonEmpty(resp.text("description"), resp.text("error_msg"), sodaText(resp.body["message"]), "汽水扫码登录失败")
 		return failed(description + "（错误码 " + code + "）")
 	}
 
@@ -409,7 +410,7 @@ func (c *Client) checkQR(ctx context.Context, qr *sodaQR) (sodaQRResult, error) 
 	case "confirmed", "3":
 		return c.finishQR(ctx, qr, resp)
 	default:
-		return failed(firstNonEmptyString(resp.text("description"), sodaText(resp.body["message"]), "汽水音乐返回了未知登录状态（"+status+"）"))
+		return failed(util.FirstNonEmpty(resp.text("description"), sodaText(resp.body["message"]), "汽水音乐返回了未知登录状态（"+status+"）"))
 	}
 }
 

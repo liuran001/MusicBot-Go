@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/liuran001/MusicBot-Go/bot/util"
 	"github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/model"
 	utils "github.com/liuran001/MusicBot-Go/plugins/musiclib/internal/request"
 )
@@ -119,7 +120,7 @@ func (j *Joox) fetchPageSingle(songID string) (*jooxPageSingle, error) {
 }
 
 func songFromPageSingle(requestedID string, single *jooxPageSingle) *model.Song {
-	songID := normalizeJooxID(firstNonEmpty(single.ID, requestedID))
+	songID := normalizeJooxID(util.FirstNonEmpty(single.ID, requestedID))
 	duration := single.PlayDuration
 	if single.NodeIsPreview == nil || *single.NodeIsPreview {
 		// The public page reports the preview clip length as play_duration.

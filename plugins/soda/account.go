@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/liuran001/MusicBot-Go/bot/platform"
+	"github.com/liuran001/MusicBot-Go/bot/util"
 )
 
 func (s *SodaPlatform) SupportedLoginMethods() []string {
@@ -47,7 +48,7 @@ func (s *SodaPlatform) AccountStatus(ctx context.Context) (platform.AccountStatu
 			"- 状态: 已登录",
 			"- 昵称: " + profile.Nickname,
 			"- UID: " + maskSodaValue(profile.UserID),
-			"- 会员: " + firstNonEmptyString(profile.VIP, "无"),
+			"- 会员: " + util.FirstNonEmpty(profile.VIP, "无"),
 			fields,
 		}, "\n")
 	case sodaLoginRejected(err):
