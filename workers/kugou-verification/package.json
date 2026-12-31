@@ -4,6 +4,6 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node build.mjs && node --test test.mjs frontend.test.mjs"
+    "test": "node build.mjs && node --test test.mjs frontend.test.mjs soda.test.mjs"
   }
 }

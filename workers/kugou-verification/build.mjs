@@ -9,6 +9,11 @@ const files = {
   '/verifycode.js': ['verifycode.js', 'application/javascript; charset=utf-8'],
   '/verifycode_bg_ios.wasm': ['verifycode_bg_ios.wasm', 'application/wasm'],
   '/VERIFYCODE-LICENSE.txt': ['VERIFYCODE-LICENSE.txt', 'text/plain; charset=utf-8'],
+  '/soda/index.html': ['soda/index.html', 'text/html; charset=utf-8'],
+  '/soda/client.js': ['soda/client.js', 'application/javascript; charset=utf-8'],
+  // React 18.3.1 UMD, unmodified; the official component expects the host page to provide it.
+  '/soda/react.js': ['soda/react.production.min.js', 'application/javascript; charset=utf-8'],
+  '/soda/react-dom.js': ['soda/react-dom.production.min.js', 'application/javascript; charset=utf-8'],
 };
 const assets = {};
 for (const [path, [file, type]] of Object.entries(files)) {

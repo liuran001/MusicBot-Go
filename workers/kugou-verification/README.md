@@ -1,6 +1,8 @@
-# 酷狗人工验证 Worker
+# 人工验证 Worker（酷狗、汽水音乐）
 
 触发酷狗腾讯图形验证码时，Bot 向请求音乐的用户提供短期链接。用户手动完成官方验证码，Bot 从原服务器提交结果并检查播放是否恢复。页面显示验证通过后，用户回到 Bot 重发音乐请求。
+
+汽水音乐扫码登录要求安全验证时用同一个 Worker，见[汽水音乐安全验证](#汽水音乐安全验证)；其余章节说的是酷狗。
 
 Go 与 Pro 使用同一套协议。Worker 不需要连接 Bot 的入站端口，也不代理音乐下载。
 
@@ -67,6 +69,29 @@ Bot 使用 Bearer 密钥创建、轮询和完成任务：
 普通任务提交后进入 `submitted`，须由 Bot 确认后才能进入 `verified`。测试任务收到格式有效的浏览器回调即进入 `verified`，仅表示回传测试完成，不检查腾讯票据真伪或酷狗接受情况；测试页面使用独立提示。测试模式只能由管理 API 在创建时指定，公开提交无法将真实任务改成测试任务。
 
 `npm test` 使用 Node 内置 SQLite 验证真实 SQL 的原子提交、状态转换、授权、过期与公开数据范围。`node build.mjs` 将静态页面和浏览器 WASM 打包为一个 Module Worker，构建产物不入库。Tencent CAPTCHA 需要人工操作；自动测试不模拟绕过验证码。
+
+## 汽水音乐安全验证
+
+`/login soda qr` 扫码后返回错误码 2046 时，Bot 把二维码下方的文字换成一个 10 分钟有效的链接。页面加载汽水官方验证组件（短信、扫码等方式由汽水决定），完成后 Bot 自动继续登录。`[plugins.soda]` 没有单独配置 `verification_relay_url` / `verification_relay_secret` 时使用 `[plugins.kugou]` 的。
+
+已部署过酷狗版本的，更新时先执行 `wrangler d1 migrations apply`，再执行 `wrangler deploy`，地址和密钥不变。
+
+组件原本要在 `api.qishui.com` 的页面里运行。这里让它把 `/passport/*` 请求发给 Worker，Bot 每秒取走，用扫码时的 Cookie 从自己的网络发给汽水，再把结果交回页面：
+
+| 接口 | 输入 / 结果 |
+| --- | --- |
+| `POST /api/soda/sessions` | `{config: {decision, device_id, install_id, portrait}, expires_in}` → `{id, url, expires_at}` |
+| `GET /api/soda/sessions/:id` | `{status: "pending" / "done" / "expired", requests: [{id, method, path, query, headers, body}]}` |
+| `POST /api/soda/sessions/:id/responses` | `{id, status, headers, body}` |
+| `DELETE /api/soda/sessions/:id` | 清除会话和请求 |
+| `GET /s/:token/state`、`POST /s/:token/done`、`/s/:token/passport/*` | 供页面使用 |
+
+- 登录 Cookie 不经过 Worker：Bot 不上传，响应里的 `Set-Cookie` 也只由 Bot 保存。
+- 验证内容会经过 Worker 并短暂存入 D1，包括脱敏手机号、用户输入的验证码和一次性验证票据；页面取走结果后即删除，其余随会话到期清理。
+- 查询串带有官方安全 SDK 对参数、正文和浏览器 UA 的签名，Worker 与 Bot 都原样转发，不能改写或重排。
+- 链接只能用来完成验证：Bot 拒绝 `/passport/` 以外的路径和扫码轮询接口。
+
+`public/soda/` 里的 React 18.3.1 UMD 原样取自 npm（MIT，许可声明在文件头），官方组件要求页面提供它。
 
 ## 第三方验证组件
 

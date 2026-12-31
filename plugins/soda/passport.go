@@ -284,6 +284,11 @@ type sodaQR struct {
 	image []byte
 	link  string
 
+	// decision is the pending second verification; resend holds the parameters that
+	// resume the login once it has been passed.
+	decision map[string]any
+	resend   []sodaPair
+
 	scanned     bool
 	rateLimited int
 }
@@ -327,6 +332,7 @@ type sodaQRState int
 const (
 	sodaQRWaiting sodaQRState = iota
 	sodaQRScanned
+	sodaQRVerify
 	sodaQRFailed
 	sodaQRDone
 )
@@ -355,7 +361,12 @@ func (c *Client) checkQR(ctx context.Context, qr *sodaQR) (sodaQRResult, error) 
 		sodaPair{"is_frontier", strconv.FormatBool(qr.frontier)},
 		sodaPair{"token", qr.token},
 	)
-	resp, err := c.passportRequest(ctx, qr, http.MethodPost, sodaPassportQRCheck, nil, form)
+	var query []sodaPair
+	if qr.resend != nil {
+		query = []sodaPair{{"isResend", "true"}}
+		form = withSodaPairs(form, qr.resend)
+	}
+	resp, err := c.passportRequest(ctx, qr, http.MethodPost, sodaPassportQRCheck, query, form)
 	if err != nil {
 		return sodaQRResult{}, err
 	}
@@ -369,9 +380,11 @@ func (c *Client) checkQR(ctx context.Context, qr *sodaQR) (sodaQRResult, error) 
 	case "0":
 		qr.rateLimited = 0
 	case "2046":
-		// The official check runs inside a page of the desktop client, which a bot
-		// cannot show.
-		return failed("汽水音乐要求这个账号先完成安全验证（错误码 2046），机器人里无法完成。\n请改用已经完成验证的登录：/login soda cookie <cookie>")
+		if c.verifyRelay == nil {
+			return failed("汽水音乐要求这个账号先完成安全验证（错误码 2046）。\n机器人还没有配置验证页面（verification_relay_url），请配置后重新扫码，或改用已经完成验证的登录：/login soda cookie <cookie>")
+		}
+		qr.decision, qr.resend = resp.data, nil
+		return sodaQRResult{state: sodaQRVerify}, nil
 	case "7":
 		// Usually temporary; a login that keeps getting it will not go through.
 		if qr.rateLimited++; qr.rateLimited >= sodaQRRateLimitMax {
@@ -555,8 +568,9 @@ func (s *SodaPlatform) StartQRLogin(ctx context.Context) (*platform.QRLoginSessi
 		},
 		CancelID: id,
 		Caption:  "请用汽水音乐或抖音 App 扫描二维码并确认登录",
-		Timeout:  sodaQRTimeout,
-		Cancel:   func() { sodaQRStore.cancel(id) },
+		// Each verification starts a new wait of its own, see pollQR.
+		Timeout: sodaQRTimeout + sodaVerifyRoundMax*(sodaVerifyTimeout+sodaQRTimeout),
+		Cancel:  func() { sodaQRStore.cancel(id) },
 		Poll: func(ctx context.Context, onUpdate func(platform.QRLoginUpdate, error)) {
 			defer sodaQRStore.cancel(id)
 			if onUpdate == nil {
@@ -565,10 +579,10 @@ func (s *SodaPlatform) StartQRLogin(ctx context.Context) (*platform.QRLoginSessi
 			pollCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			defer context.AfterFunc(life, cancel)()
-			s.client.pollQR(pollCtx, qr, func(state, message string, final bool) {
+			err := s.client.pollQR(pollCtx, qr, func(state, message string, final bool) {
 				onUpdate(platform.QRLoginUpdate{State: state, Message: message, Caption: message, Final: final}, nil)
 			})
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if errors.Is(err, context.DeadlineExceeded) {
 				onUpdate(platform.QRLoginUpdate{}, context.DeadlineExceeded)
 			}
 		},
@@ -582,26 +596,54 @@ func (s *SodaPlatform) CancelQRLogin(_ context.Context, cancelID string) error {
 	return nil
 }
 
-// pollQR reports each change until the login ends. A deadline is left to the
-// caller, which has its own message for it.
-func (c *Client) pollQR(ctx context.Context, qr *sodaQR, report func(state, message string, final bool)) {
-	announced, networkErrors := false, 0
+// pollQR reports each change until the login ends. Running out of time is returned
+// instead, because the caller has its own message for it.
+func (c *Client) pollQR(ctx context.Context, qr *sodaQR, report func(state, message string, final bool)) error {
+	announced, networkErrors, verifications := false, 0, 0
+	deadline := time.Now().Add(sodaQRTimeout)
 	for {
 		result, err := c.checkQR(ctx, qr)
 		switch {
 		case err == nil && result.state == sodaQRDone:
 			report("success", result.message, true)
-			return
+			return nil
 		case ctx.Err() != nil:
 		case err != nil:
 			if networkErrors++; networkErrors >= sodaQRNetworkMax {
 				report("failed", "汽水扫码轮询失败，请检查网络后重新获取二维码", true)
-				return
+				return nil
 			}
 			result.wait = sodaQRInterval
 		case result.state == sodaQRFailed:
 			report("failed", result.message, true)
-			return
+			return nil
+		case result.state == sodaQRVerify:
+			networkErrors = 0
+			if verifications++; verifications > sodaVerifyRoundMax {
+				report("failed", "已多次完成安全验证，但汽水音乐仍要求验证，请稍后重新扫码", true)
+				return nil
+			}
+			err := c.verifyQR(ctx, qr, func(link string) {
+				report("verify", "汽水音乐要求先完成安全验证，请在 10 分钟内打开链接，按页面提示操作：\n"+link+"\n完成后会自动登录。链接只用于这次登录，请勿转发。", false)
+			})
+			switch {
+			case ctx.Err() != nil:
+			case errors.Is(err, errSodaVerifyExpired), errors.Is(err, context.DeadlineExceeded):
+				report("failed", "安全验证超时，请重新扫码", true)
+				return nil
+			case err != nil:
+				if c.logger != nil {
+					c.logger.Warn("soda: verification page unavailable", "error", err)
+				}
+				report("failed", "汽水音乐要求安全验证，但验证页面暂时打不开。请检查验证 Worker 是否已更新到支持汽水音乐的版本，再重新扫码", true)
+				return nil
+			default:
+				report("verified", "安全验证已完成，正在登录…", false)
+				qr.resend = append([]sodaPair{}, sodaBizParams(qr.decision["biz_params"])...)
+				qr.decision = nil
+				deadline = time.Now().Add(sodaQRTimeout)
+				continue
+			}
 		default:
 			networkErrors = 0
 			if result.state == sodaQRScanned && !announced {
@@ -611,11 +653,15 @@ func (c *Client) pollQR(ctx context.Context, qr *sodaQR, report func(state, mess
 		}
 		select {
 		case <-ctx.Done():
-			if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				report("cancelled", "已取消汽水音乐扫码登录", true)
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return ctx.Err()
 			}
-			return
+			report("cancelled", "已取消汽水音乐扫码登录", true)
+			return nil
 		case <-time.After(result.wait):
+		}
+		if time.Now().After(deadline) {
+			return context.DeadlineExceeded
 		}
 	}
 }

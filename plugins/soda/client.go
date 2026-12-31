@@ -49,6 +49,8 @@ type Client struct {
 	account     sodaAccount
 	logger      bot.Logger
 	persistFunc func(map[string]string) error
+	// verifyRelay shows the official second verification page; nil when not configured.
+	verifyRelay *sodaVerifyRelay
 }
 
 type sodaSearchResponse struct {
