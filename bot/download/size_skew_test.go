@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -62,7 +61,7 @@ func TestMultipartDownload_ServerLargerThanDeclaredSize(t *testing.T) {
 	server := sizeSkewServer(t, actualSize)
 	defer server.Close()
 
-	downloader := NewMultipartDownloader(&http.Client{Timeout: 30 * time.Second}, 30*time.Second, MultipartDownloadOptions{
+	downloader := NewMultipartDownloader(&http.Client{Timeout: 30 * time.Second}, MultipartDownloadOptions{
 		Concurrency: 4,
 		MinSize:     1024,
 	})
@@ -95,7 +94,7 @@ func TestMultipartDownload_ServerSmallerThanDeclaredSize(t *testing.T) {
 	server := sizeSkewServer(t, actualSize)
 	defer server.Close()
 
-	downloader := NewMultipartDownloader(&http.Client{Timeout: 30 * time.Second}, 30*time.Second, MultipartDownloadOptions{
+	downloader := NewMultipartDownloader(&http.Client{Timeout: 30 * time.Second}, MultipartDownloadOptions{
 		Concurrency: 4,
 		MinSize:     1024,
 	})
@@ -109,8 +108,8 @@ func TestMultipartDownload_ServerSmallerThanDeclaredSize(t *testing.T) {
 	if err == nil {
 		t.Fatal("a short download must stay an integrity failure")
 	}
-	if !errors.Is(err, errDownloadIntegrity) {
-		t.Errorf("expected errDownloadIntegrity, got %v", err)
+	if !errors.Is(err, ErrIntegrity) {
+		t.Errorf("expected ErrIntegrity, got %v", err)
 	}
 }
 
@@ -124,7 +123,7 @@ func TestDownloadOnce_ServerLargerThanDeclaredSize(t *testing.T) {
 	svc := NewDownloadService(DownloadServiceOptions{Timeout: 30 * time.Second, MaxRetries: 1})
 	destPath := filepath.Join(t.TempDir(), "out.bin")
 
-	written, err := svc.downloadOnce(context.Background(), server.URL, &platform.DownloadInfo{
+	written, err := svc.downloader.downloadOnce(context.Background(), server.URL, &platform.DownloadInfo{
 		URL:            server.URL,
 		Size:           declaredSize,
 		SizeIsAdvisory: true,
@@ -147,7 +146,7 @@ func TestDownloadOnce_ServerSmallerThanDeclaredSize(t *testing.T) {
 	svc := NewDownloadService(DownloadServiceOptions{Timeout: 30 * time.Second, MaxRetries: 1})
 	destPath := filepath.Join(t.TempDir(), "out.bin")
 
-	_, err := svc.downloadOnce(context.Background(), server.URL, &platform.DownloadInfo{
+	_, err := svc.downloader.downloadOnce(context.Background(), server.URL, &platform.DownloadInfo{
 		URL:            server.URL,
 		Size:           declaredSize,
 		SizeIsAdvisory: true,
@@ -155,37 +154,8 @@ func TestDownloadOnce_ServerSmallerThanDeclaredSize(t *testing.T) {
 	if err == nil {
 		t.Fatal("a short download must stay an integrity failure")
 	}
-	if !errors.Is(err, errDownloadIntegrity) {
-		t.Errorf("expected errDownloadIntegrity, got %v", err)
-	}
-}
-
-func TestTryMultipartDownload_ServerLargerThanDeclaredSize(t *testing.T) {
-	const actualSize = 4 * 1024 * 1024
-	const declaredSize = actualSize - 15
-
-	server := sizeSkewServer(t, actualSize)
-	defer server.Close()
-
-	svc := NewDownloadService(DownloadServiceOptions{
-		Timeout:              30 * time.Second,
-		MaxRetries:           1,
-		EnableMultipart:      true,
-		MultipartConcurrency: 4,
-		MultipartMinSize:     1024,
-	})
-	destPath := filepath.Join(t.TempDir(), "out.bin")
-
-	written, err := svc.tryMultipartDownload(context.Background(), server.URL, &platform.DownloadInfo{
-		URL:            server.URL,
-		Size:           declaredSize,
-		SizeIsAdvisory: true,
-	}, destPath, nil)
-	if err != nil {
-		t.Fatalf("multipart download should tolerate an understated advisory size, got: %v", err)
-	}
-	if written != actualSize {
-		t.Errorf("written = %d, want %d", written, actualSize)
+	if !errors.Is(err, ErrIntegrity) {
+		t.Errorf("expected ErrIntegrity, got %v", err)
 	}
 }
 
@@ -199,7 +169,7 @@ func TestMultipartDownload_StrictSizeStillRejectsLongerSource(t *testing.T) {
 	server := sizeSkewServer(t, actualSize)
 	defer server.Close()
 
-	downloader := NewMultipartDownloader(&http.Client{Timeout: 30 * time.Second}, 30*time.Second, MultipartDownloadOptions{
+	downloader := NewMultipartDownloader(&http.Client{Timeout: 30 * time.Second}, MultipartDownloadOptions{
 		Concurrency: 4,
 		MinSize:     1024,
 	})
@@ -212,8 +182,8 @@ func TestMultipartDownload_StrictSizeStillRejectsLongerSource(t *testing.T) {
 	if err == nil {
 		t.Fatal("an exact declared size must still reject a longer body")
 	}
-	if !errors.Is(err, errDownloadIntegrity) {
-		t.Errorf("expected errDownloadIntegrity, got %v", err)
+	if !errors.Is(err, ErrIntegrity) {
+		t.Errorf("expected ErrIntegrity, got %v", err)
 	}
 }
 
@@ -258,31 +228,5 @@ func TestDownload_AdvisorySizeReportsRealByteCount(t *testing.T) {
 	}
 	if info.Size != actualSize {
 		t.Errorf("info.Size = %d after download, want the real size %d", info.Size, actualSize)
-	}
-}
-
-func TestWrapDownloadIntegrityReadError_SatisfiedExpectation(t *testing.T) {
-	readErr := errors.New("unexpected EOF")
-
-	// Advisory expectation, read past it: the declared size was simply too
-	// small, not a truncated transfer.
-	if got := wrapDownloadIntegrityReadError(readErr, 120, 100, "download body", true); errors.Is(got, errDownloadIntegrity) {
-		t.Errorf("reading past an advisory size must not be an integrity failure, got %v", got)
-	}
-
-	// Exact expectation, read past it: still a violation.
-	if got := wrapDownloadIntegrityReadError(readErr, 120, 100, "download body", false); !errors.Is(got, errDownloadIntegrity) {
-		t.Errorf("reading past an exact size must stay an integrity failure, got %v", got)
-	}
-
-	// Genuinely short read stays an integrity failure either way.
-	for _, advisory := range []bool{true, false} {
-		got := wrapDownloadIntegrityReadError(readErr, 80, 100, "download body", advisory)
-		if !errors.Is(got, errDownloadIntegrity) {
-			t.Errorf("short read (advisory=%v) must stay an integrity failure, got %v", advisory, got)
-		}
-		if !strings.Contains(got.Error(), "80 of 100") {
-			t.Errorf("error should report progress, got %v", got)
-		}
 	}
 }

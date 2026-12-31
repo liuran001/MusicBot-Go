@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand"
 	"net"
 	"net/http"
@@ -21,16 +22,13 @@ import (
 type ProgressFunc = util.ProgressFunc
 
 type DownloadService struct {
-	client              *http.Client
-	timeout             time.Duration
-	proxy               string
-	checkMD5            bool
-	maxRetries          int
-	multipartEnabled    bool
-	multipartOpts       MultipartDownloadOptions
-	multipartDownloader *MultipartDownloader
-	inflightMu          sync.Mutex
-	inflight            map[string]*inflightDownload
+	client           *http.Client
+	downloader       *MultipartDownloader
+	checkMD5         bool
+	maxRetries       int
+	multipartEnabled bool
+	inflightMu       sync.Mutex
+	inflight         map[string]*inflightDownload
 }
 
 type inflightDownload struct {
@@ -70,11 +68,13 @@ const (
 )
 
 var (
-	retryJitterMu        sync.Mutex
-	retryJitterRng       = rand.New(rand.NewSource(time.Now().UnixNano()))
-	neteaseHostReplacer  = strings.NewReplacer("m8.", "m7.", "m801.", "m701.", "m804.", "m701.", "m704.", "m701.")
-	errDownloadIntegrity = errors.New("download integrity check failed")
+	retryJitterMu       sync.Mutex
+	retryJitterRng      = rand.New(rand.NewSource(time.Now().UnixNano()))
+	neteaseHostReplacer = strings.NewReplacer("m8.", "m7.", "m801.", "m701.", "m804.", "m701.", "m704.", "m701.")
 )
+
+// ErrIntegrity marks a server that contradicts the size the platform declared.
+var ErrIntegrity = errors.New("download integrity check failed")
 
 func NewDownloadService(opts DownloadServiceOptions) *DownloadService {
 	proxyAddr := strings.TrimSpace(opts.Proxy)
@@ -103,7 +103,7 @@ func NewDownloadService(opts DownloadServiceOptions) *DownloadService {
 		if policy, ok := req.Context().Value(downloadPolicyContextKey{}).(downloadPolicy); ok {
 			if policy.validateURL != nil {
 				if err := policy.validateURL(req.URL.String()); err != nil {
-					return err
+					return fmt.Errorf("%w: %w", ErrRejected, err)
 				}
 				setDownloadPolicyHeaders(req, policy.headers)
 			} else if redirectChainSameOrigin(req, via) {
@@ -118,30 +118,21 @@ func NewDownloadService(opts DownloadServiceOptions) *DownloadService {
 		return nil
 	}
 
-	s := &DownloadService{
-		client:           client,
-		timeout:          opts.Timeout,
-		proxy:            proxyAddr,
+	maxRetries := opts.MaxRetries
+	if maxRetries <= 0 {
+		maxRetries = defaultDownloadMaxRetries
+	}
+	return &DownloadService{
+		client: client,
+		downloader: NewMultipartDownloader(client, MultipartDownloadOptions{
+			Concurrency: opts.MultipartConcurrency,
+			MinSize:     opts.MultipartMinSize,
+		}),
 		checkMD5:         opts.CheckMD5,
-		maxRetries:       opts.MaxRetries,
+		maxRetries:       maxRetries,
 		multipartEnabled: opts.EnableMultipart,
 		inflight:         make(map[string]*inflightDownload),
 	}
-	if s.maxRetries <= 0 {
-		s.maxRetries = defaultDownloadMaxRetries
-	}
-
-	s.multipartOpts = MultipartDownloadOptions{
-		Concurrency: opts.MultipartConcurrency,
-		MinSize:     opts.MultipartMinSize,
-	}
-	// Always build the chunked/multipart downloader, even when multipart is
-	// disabled: some sources (e.g. googlevideo, advertised via
-	// DownloadInfo.MaxChunkSize) MUST be fetched in bounded Range chunks or they
-	// 403 on plain GET. The plain-GET single-thread path can't serve those.
-	s.multipartDownloader = NewMultipartDownloader(client, opts.Timeout, s.multipartOpts)
-
-	return s
 }
 
 func setDownloadPolicyHeaders(req *http.Request, headers map[string]string) {
@@ -220,32 +211,9 @@ func violatesDeclaredSize(info *platform.DownloadInfo, actual int64) bool {
 // the declared size is enforced for this source.
 func declaredSizeError(info *platform.DownloadInfo, actual int64, subject string) error {
 	if info != nil && info.SizeIsAdvisory {
-		return fmt.Errorf("%w: %s too small: got %d bytes, expected at least %d", errDownloadIntegrity, subject, actual, info.Size)
+		return fmt.Errorf("%w: %s too small: got %d bytes, expected at least %d", ErrIntegrity, subject, actual, info.Size)
 	}
-	return fmt.Errorf("%w: %s mismatch: got %d bytes, expected %d", errDownloadIntegrity, subject, actual, info.Size)
-}
-
-// wrapDownloadIntegrityReadError marks a mid-transfer read failure as an
-// integrity problem only when the transfer fell short of what was expected.
-// When the expectation is advisory, reading at or past it means the platform
-// understated the file rather than that the transfer was truncated.
-func wrapDownloadIntegrityReadError(err error, written, expected int64, subject string, advisory bool) error {
-	satisfied := written == expected
-	if advisory {
-		satisfied = written >= expected
-	}
-	if err == nil || expected <= 0 || satisfied ||
-		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return err
-	}
-	return fmt.Errorf(
-		"%w: %s read failed after %d of %d bytes: %w",
-		errDownloadIntegrity,
-		subject,
-		written,
-		expected,
-		err,
-	)
+	return fmt.Errorf("%w: %s mismatch: got %d bytes, expected %d", ErrIntegrity, subject, actual, info.Size)
 }
 
 func redirectChainSameOrigin(req *http.Request, via []*http.Request) bool {
@@ -296,7 +264,7 @@ func effectiveURLPort(parsed *url.URL) string {
 	}
 }
 
-func (s *DownloadService) FillMetadata(info *platform.DownloadInfo, resp *http.Response) {
+func fillMetadata(info *platform.DownloadInfo, resp *http.Response) {
 	if info == nil || resp == nil {
 		return
 	}
@@ -451,115 +419,54 @@ func (s *DownloadService) downloadToPath(ctx context.Context, info *platform.Dow
 		return 0, errors.New("dest path missing")
 	}
 
-	urls := candidateDownloadURLs(info)
-	var lastErr error
-	for idx, raw := range urls {
-		info.URL = raw
-		baseURL := rewriteNeteaseHost(raw)
-		if info.ValidateURL != nil {
-			prevalidated, _ := ctx.Value(prevalidatedURLContextKey{}).(string)
-			if prevalidated != baseURL {
-				if err := info.ValidateURL(baseURL); err != nil {
-					lastErr = err
-					if idx < len(urls)-1 {
-						continue
-					}
-					return 0, err
-				}
-			}
-		}
-
-		// Sources advertising MaxChunkSize (e.g. googlevideo) reject plain GET,
-		// HEAD, and oversized ranges with 403. They MUST go through the bounded
-		// Range chunk path and must NOT fall back to the single-thread plain GET
-		// below — that GET is exactly what 403s. Treat chunked failure as fatal
-		// for this URL and move to the next candidate (if any).
-		chunkedRequired := info.MaxChunkSize > 0 && s.multipartDownloader != nil
-		if chunkedRequired {
-			written, err := s.tryMultipartDownload(ctx, baseURL, info, destPath, progress)
-			if err == nil {
-				if s.checkMD5 && info.MD5 != "" {
-					if ok, err := util.VerifyMD5(destPath, info.MD5); err != nil || !ok {
-						_ = os.Remove(destPath)
-						if err != nil {
-							return 0, err
-						}
-						return 0, errors.New("md5 verification failed")
-					}
-				}
-				return written, nil
-			}
-			lastErr = err
+	sources, urls, err := usableDownloadURLs(ctx, info)
+	if err != nil {
+		return 0, err
+	}
+	var (
+		written int64
+		served  int
+	)
+	// MaxChunkSize marks sources that serve nothing but bounded ranges.
+	if s.multipartEnabled || info.MaxChunkSize > 0 {
+		written, served, err = s.downloader.download(ctx, urls, info, destPath, progress, s.maxRetries)
+	} else {
+		written, served, err = s.downloader.downloadWhole(ctx, urls, info, destPath, progress, s.maxRetries)
+	}
+	if err != nil {
+		return 0, err
+	}
+	info.URL = sources[served]
+	if s.checkMD5 && info.MD5 != "" {
+		if ok, err := util.VerifyMD5(destPath, info.MD5); err != nil || !ok {
 			_ = os.Remove(destPath)
-			if errors.Is(err, errDownloadIntegrity) {
+			if err != nil {
 				return 0, err
 			}
-			continue
-		}
-
-		if s.multipartEnabled && s.multipartDownloader != nil {
-			written, err := s.tryMultipartDownload(ctx, baseURL, info, destPath, progress)
-			if err == nil {
-				if s.checkMD5 && info.MD5 != "" {
-					if ok, err := util.VerifyMD5(destPath, info.MD5); err != nil || !ok {
-						_ = os.Remove(destPath)
-						if err != nil {
-							return 0, err
-						}
-						return 0, errors.New("md5 verification failed")
-					}
-				}
-				return written, nil
-			}
-			lastErr = err
-			_ = os.Remove(destPath)
-			if errors.Is(err, errDownloadIntegrity) {
-				return 0, err
-			}
-		}
-
-		for attempt := 0; attempt < s.maxRetries; attempt++ {
-			written, err := s.downloadOnce(ctx, baseURL, info, destPath, progress)
-			if err == nil {
-				if violatesDeclaredSize(info, written) {
-					_ = os.Remove(destPath)
-					return 0, declaredSizeError(info, written, "download size")
-				}
-				if s.checkMD5 && info.MD5 != "" {
-					if ok, err := util.VerifyMD5(destPath, info.MD5); err != nil || !ok {
-						_ = os.Remove(destPath)
-						if err != nil {
-							return 0, err
-						}
-						return 0, errors.New("md5 verification failed")
-					}
-				}
-				return written, nil
-			}
-			lastErr = err
-			_ = os.Remove(destPath)
-			if errors.Is(err, errDownloadIntegrity) {
-				return 0, err
-			}
-			if attempt < s.maxRetries-1 {
-				wait := retryDelayWithJitter(attempt)
-				select {
-				case <-ctx.Done():
-					return 0, ctx.Err()
-				case <-time.After(wait):
-				}
-			}
-		}
-
-		if idx < len(urls)-1 {
-			select {
-			case <-ctx.Done():
-				return 0, ctx.Err()
-			default:
-			}
+			return 0, errors.New("md5 verification failed")
 		}
 	}
-	return 0, lastErr
+	return written, nil
+}
+
+// usableDownloadURLs returns the addresses that pass info.ValidateURL, as the
+// platform gave them and as they are requested.
+func usableDownloadURLs(ctx context.Context, info *platform.DownloadInfo) (sources, urls []string, err error) {
+	prevalidated, _ := ctx.Value(prevalidatedURLContextKey{}).(string)
+	for _, source := range candidateDownloadURLs(info) {
+		requested := rewriteNeteaseHost(source)
+		if info.ValidateURL != nil && requested != prevalidated {
+			if invalid := info.ValidateURL(requested); invalid != nil {
+				err = invalid
+				continue
+			}
+		}
+		sources, urls = append(sources, source), append(urls, requested)
+	}
+	if len(urls) > 0 {
+		return sources, urls, nil
+	}
+	return nil, nil, err
 }
 
 func immutableDownloadPolicy(info *platform.DownloadInfo) downloadPolicy {
@@ -708,91 +615,17 @@ func retryDelayWithJitter(attempt int) time.Duration {
 	return wait
 }
 
-func (s *DownloadService) tryMultipartDownload(ctx context.Context, baseURL string, info *platform.DownloadInfo, destPath string, progress ProgressFunc) (int64, error) {
-	written, err := s.multipartDownloader.Download(ctx, baseURL, info, destPath, progress)
-	if err != nil {
-		_ = os.Remove(destPath)
-		if errors.Is(err, errDownloadIntegrity) {
-			return 0, fmt.Errorf("multipart download failed: %w", err)
-		}
-		return 0, fmt.Errorf("multipart download failed (will retry with single-thread): %w", err)
+func copyWithThrottledProgress(dst io.Writer, src io.Reader, total int64, progress ProgressFunc) (int64, error) {
+	if progress == nil {
+		return util.CopyWithProgress(dst, src, total, nil)
 	}
-	if violatesDeclaredSize(info, written) {
-		_ = os.Remove(destPath)
-		return 0, declaredSizeError(info, written, "multipart download size")
-	}
-	return written, nil
-}
-
-func (s *DownloadService) downloadOnce(ctx context.Context, rawURL string, info *platform.DownloadInfo, destPath string, progress ProgressFunc) (int64, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return 0, err
-	}
-	for k, v := range info.Headers {
-		req.Header.Set(k, v)
-	}
-
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("download failed with status %d", resp.StatusCode)
-	}
-	expectedSize := info.Size
-	if resp.ContentLength >= 0 && violatesDeclaredSize(info, resp.ContentLength) {
-		return 0, declaredSizeError(info, resp.ContentLength, "download content length")
-	}
-
-	s.FillMetadata(info, resp)
-
-	file, err := os.Create(destPath)
-	if err != nil {
-		return 0, err
-	}
-
-	throttledProgress := progress
-	if progress != nil {
-		lastUpdate := time.Time{}
-		interval := 500 * time.Millisecond
-		throttledProgress = func(written, total int64) {
-			now := time.Now()
-			if !lastUpdate.IsZero() && now.Sub(lastUpdate) < interval {
-				if total <= 0 || written < total {
-					return
-				}
-			}
-			lastUpdate = now
+	var reported time.Time
+	return util.CopyWithProgress(dst, src, total, func(written, total int64) {
+		if now := time.Now(); now.Sub(reported) >= progressInterval || total > 0 && written >= total {
+			reported = now
 			progress(written, total)
 		}
-	}
-
-	totalSize := info.Size
-	if info.SizeIsAdvisory && resp.ContentLength > totalSize {
-		totalSize = resp.ContentLength
-	}
-	if totalSize <= 0 && resp.ContentLength > 0 {
-		totalSize = resp.ContentLength
-	}
-	written, err := util.CopyWithProgress(file, resp.Body, totalSize, throttledProgress)
-	closeErr := file.Close()
-	if err != nil {
-		return written, wrapDownloadIntegrityReadError(err, written, expectedSize, "download body", info.SizeIsAdvisory)
-	}
-	if closeErr != nil {
-		return written, closeErr
-	}
-	if written == 0 {
-		_ = os.Remove(destPath)
-		return 0, errors.New("download returned empty file")
-	}
-	if expectedSize > 0 && violatesDeclaredSize(info, written) {
-		_ = os.Remove(destPath)
-		return 0, declaredSizeError(info, written, "download size")
-	}
-	return written, nil
+	})
 }
 
 func rewriteNeteaseHost(rawURL string) string {

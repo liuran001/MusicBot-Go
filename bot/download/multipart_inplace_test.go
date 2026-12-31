@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/liuran001/MusicBot-Go/bot/platform"
 )
@@ -70,7 +69,7 @@ func TestMultipartWritesPartsInPlace(t *testing.T) {
 	defer server.Close()
 
 	dest := filepath.Join(t.TempDir(), "track.flac")
-	md := NewMultipartDownloader(server.Client(), 30*time.Second, MultipartDownloadOptions{
+	md := NewMultipartDownloader(server.Client(), MultipartDownloadOptions{
 		Concurrency: 4, MinSize: 1024 * 1024, PartSize: 1024 * 1024,
 	})
 
@@ -101,7 +100,7 @@ func TestMultipartLeavesNoPartsDirectory(t *testing.T) {
 
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "track.flac")
-	md := NewMultipartDownloader(server.Client(), 30*time.Second, MultipartDownloadOptions{
+	md := NewMultipartDownloader(server.Client(), MultipartDownloadOptions{
 		Concurrency: 3, MinSize: 1024 * 1024, PartSize: 1024 * 1024,
 	})
 
@@ -136,7 +135,7 @@ func TestMultipartFailureLeavesNoSparseCarcass(t *testing.T) {
 
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "track.flac")
-	md := NewMultipartDownloader(server.Client(), 30*time.Second, MultipartDownloadOptions{
+	md := NewMultipartDownloader(server.Client(), MultipartDownloadOptions{
 		Concurrency: 2, MinSize: 1024 * 1024, PartSize: 1024 * 1024,
 	})
 

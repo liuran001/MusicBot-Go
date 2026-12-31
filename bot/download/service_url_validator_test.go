@@ -234,14 +234,12 @@ func TestDownloadMultipartIntegrityConflictNeverFallsBack(t *testing.T) {
 	const expectedSize = int64(9)
 	for _, tt := range []struct {
 		name       string
-		headSize   int64
 		rangeTotal int64
 	}{
-		{name: "HEAD total conflicts with trusted size", headSize: expectedSize + 1},
-		{name: "Content-Range total conflicts with trusted size", headSize: expectedSize, rangeTotal: expectedSize + 1},
+		{name: "invalid total", rangeTotal: 0},
+		{name: "larger total", rangeTotal: expectedSize + 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var headHits atomic.Int32
 			var rangeHits atomic.Int32
 			var plainHits atomic.Int32
 			var candidateHits atomic.Int32
@@ -254,10 +252,6 @@ func TestDownloadMultipartIntegrityConflictNeverFallsBack(t *testing.T) {
 
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
-				case r.Method == http.MethodHead:
-					headHits.Add(1)
-					w.Header().Set("Accept-Ranges", "bytes")
-					w.Header().Set("Content-Length", strconv.FormatInt(tt.headSize, 10))
 				case r.Header.Get("Range") != "":
 					rangeHits.Add(1)
 					w.Header().Set(
@@ -281,13 +275,10 @@ func TestDownloadMultipartIntegrityConflictNeverFallsBack(t *testing.T) {
 				CandidateURLs: []string{candidate.URL},
 				Size:          expectedSize,
 			}, dest, nil)
-			if !errors.Is(err, errDownloadIntegrity) {
-				t.Fatalf("Download() = (%d, %v), want errDownloadIntegrity", written, err)
+			if !errors.Is(err, ErrIntegrity) {
+				t.Fatalf("Download() = (%d, %v), want ErrIntegrity", written, err)
 			}
-			if headHits.Load() != 1 {
-				t.Fatalf("HEAD hits = %d, want 1", headHits.Load())
-			}
-			if tt.rangeTotal > 0 && rangeHits.Load() != 1 {
+			if rangeHits.Load() != 1 {
 				t.Fatalf("Range hits = %d, want 1", rangeHits.Load())
 			}
 			if plainHits.Load() != 0 {
@@ -528,8 +519,8 @@ func TestDownloadConcurrentMultipartIntegrityConflictNeverFallsBack(t *testing.T
 			}
 			dest := filepath.Join(t.TempDir(), "audio.bin")
 			written, err := service.Download(context.Background(), info, dest, nil)
-			if !errors.Is(err, errDownloadIntegrity) {
-				t.Fatalf("Download() = (%d, %v), want errDownloadIntegrity", written, err)
+			if !errors.Is(err, ErrIntegrity) {
+				t.Fatalf("Download() = (%d, %v), want ErrIntegrity", written, err)
 			}
 			if rangeStarts.Load() != 2 {
 				t.Fatalf("primary Range requests = %d, want 2", rangeStarts.Load())
@@ -539,104 +530,6 @@ func TestDownloadConcurrentMultipartIntegrityConflictNeverFallsBack(t *testing.T
 			}
 			if candidateHits.Load() != 0 {
 				t.Fatalf("candidate fallback hits = %d, want 0", candidateHits.Load())
-			}
-			if _, statErr := os.Stat(dest); !errors.Is(statErr, os.ErrNotExist) {
-				t.Fatalf("integrity-conflicted destination still exists: %v", statErr)
-			}
-		})
-	}
-}
-
-func TestDownloadMultipartUnexpectedEOFKeepsIntegritySentinel(t *testing.T) {
-	const payload = "123456789"
-	var rangeHits, plainHits, candidateHits atomic.Int32
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == http.MethodHead:
-			w.Header().Set("Accept-Ranges", "bytes")
-			w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
-		case r.Header.Get("Range") != "":
-			rangeHits.Add(1)
-			w.Header().Set("Content-Range", "bytes 0-8/9")
-			w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
-			w.WriteHeader(http.StatusPartialContent)
-			_, _ = io.WriteString(w, "short")
-		default:
-			plainHits.Add(1)
-			w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
-			_, _ = io.WriteString(w, payload)
-		}
-	}))
-	defer server.Close()
-
-	candidate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		candidateHits.Add(1)
-		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
-		_, _ = io.WriteString(w, payload)
-	}))
-	defer candidate.Close()
-
-	dest := filepath.Join(t.TempDir(), "audio.bin")
-	written, err := newPolicyTestService(true).Download(context.Background(), &platform.DownloadInfo{
-		URL:           server.URL,
-		CandidateURLs: []string{candidate.URL},
-		Size:          int64(len(payload)),
-	}, dest, nil)
-	if !errors.Is(err, errDownloadIntegrity) {
-		t.Fatalf("Download() = (%d, %v), want errDownloadIntegrity", written, err)
-	}
-	if !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatalf("Download() error = %v, want wrapped io.ErrUnexpectedEOF", err)
-	}
-	if rangeHits.Load() != 1 || plainHits.Load() != 0 || candidateHits.Load() != 0 {
-		t.Fatalf("request hits: range=%d plain=%d candidate=%d, want 1/0/0",
-			rangeHits.Load(), plainHits.Load(), candidateHits.Load())
-	}
-	if _, statErr := os.Stat(dest); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("integrity-conflicted destination still exists: %v", statErr)
-	}
-}
-
-func TestDownloadSingleUnexpectedEOFKeepsIntegritySentinel(t *testing.T) {
-	const payload = "123456789"
-
-	for _, multipart := range []bool{false, true} {
-		t.Run(fmt.Sprintf("multipart=%v", multipart), func(t *testing.T) {
-			var primaryGets, candidateHits atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodHead {
-					w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
-					return
-				}
-				primaryGets.Add(1)
-				w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
-				_, _ = io.WriteString(w, "short")
-			}))
-			defer server.Close()
-
-			candidate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				candidateHits.Add(1)
-				w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
-				_, _ = io.WriteString(w, payload)
-			}))
-			defer candidate.Close()
-
-			dest := filepath.Join(t.TempDir(), "audio.bin")
-			written, err := newPolicyTestService(multipart).Download(context.Background(), &platform.DownloadInfo{
-				URL:           server.URL,
-				CandidateURLs: []string{candidate.URL},
-				Size:          int64(len(payload)),
-			}, dest, nil)
-			if !errors.Is(err, errDownloadIntegrity) {
-				t.Fatalf("Download() = (%d, %v), want errDownloadIntegrity", written, err)
-			}
-			if !errors.Is(err, io.ErrUnexpectedEOF) {
-				t.Fatalf("Download() error = %v, want wrapped io.ErrUnexpectedEOF", err)
-			}
-			if primaryGets.Load() != 1 || candidateHits.Load() != 0 {
-				t.Fatalf("request hits: primary GET=%d candidate=%d, want 1/0",
-					primaryGets.Load(), candidateHits.Load())
 			}
 			if _, statErr := os.Stat(dest); !errors.Is(statErr, os.ErrNotExist) {
 				t.Fatalf("integrity-conflicted destination still exists: %v", statErr)

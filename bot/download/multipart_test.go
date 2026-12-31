@@ -53,7 +53,7 @@ func TestMultipartDownload_RangeSupport(t *testing.T) {
 	defer server.Close()
 
 	client := &http.Client{Timeout: 30 * time.Second}
-	downloader := NewMultipartDownloader(client, 30*time.Second, MultipartDownloadOptions{
+	downloader := NewMultipartDownloader(client, MultipartDownloadOptions{
 		Concurrency: 4,
 		MinSize:     1 * 1024 * 1024,
 	})
@@ -122,7 +122,7 @@ func TestMultipartDownload_NoRangeSupport(t *testing.T) {
 	defer server.Close()
 
 	client := &http.Client{Timeout: 30 * time.Second}
-	downloader := NewMultipartDownloader(client, 30*time.Second, MultipartDownloadOptions{
+	downloader := NewMultipartDownloader(client, MultipartDownloadOptions{
 		Concurrency: 4,
 		MinSize:     1,
 	})
@@ -167,7 +167,7 @@ func TestMultipartDownload_SmallFile(t *testing.T) {
 	defer server.Close()
 
 	client := &http.Client{Timeout: 30 * time.Second}
-	downloader := NewMultipartDownloader(client, 30*time.Second, MultipartDownloadOptions{
+	downloader := NewMultipartDownloader(client, MultipartDownloadOptions{
 		Concurrency: 4,
 		MinSize:     1024,
 	})
@@ -217,7 +217,7 @@ func TestMultipartDownload_RangeProbeBut200ResponseFallback(t *testing.T) {
 	defer server.Close()
 
 	client := &http.Client{Timeout: 30 * time.Second}
-	downloader := NewMultipartDownloader(client, 30*time.Second, MultipartDownloadOptions{
+	downloader := NewMultipartDownloader(client, MultipartDownloadOptions{
 		Concurrency: 4,
 		MinSize:     1,
 	})
@@ -297,7 +297,7 @@ func TestChunkedDownload_GoogleVideoStyle(t *testing.T) {
 	client := &http.Client{Timeout: 30 * time.Second}
 	// Multipart "disabled" config (MinSize huge) must NOT matter: MaxChunkSize
 	// forces the chunked path regardless.
-	downloader := NewMultipartDownloader(client, 30*time.Second, MultipartDownloadOptions{
+	downloader := NewMultipartDownloader(client, MultipartDownloadOptions{
 		Concurrency: 4,
 		MinSize:     100 * 1024 * 1024,
 	})
@@ -345,7 +345,7 @@ func TestChunkedDownload_MissingSizeFails(t *testing.T) {
 	}))
 	defer server.Close()
 
-	downloader := NewMultipartDownloader(&http.Client{Timeout: 5 * time.Second}, 5*time.Second, MultipartDownloadOptions{Concurrency: 2})
+	downloader := NewMultipartDownloader(&http.Client{Timeout: 5 * time.Second}, MultipartDownloadOptions{Concurrency: 2})
 	info := &platform.DownloadInfo{URL: server.URL, Size: 0, MaxChunkSize: 1024 * 1024}
 	tempFile := "test_chunked_nosize.bin"
 	defer os.Remove(tempFile)
@@ -380,11 +380,11 @@ func TestChunkedDownloadRejectsInvalidSizeProbe(t *testing.T) {
 				_, _ = fmt.Fprint(w, tc.body)
 			}))
 			defer server.Close()
-			downloader := NewMultipartDownloader(server.Client(), time.Second, MultipartDownloadOptions{})
+			downloader := NewMultipartDownloader(server.Client(), MultipartDownloadOptions{})
 			info := &platform.DownloadInfo{URL: server.URL, MaxChunkSize: 1024}
 			dest := filepath.Join(t.TempDir(), "audio.bin")
 			_, err := downloader.Download(context.Background(), server.URL, info, dest, nil)
-			if err == nil || errors.Is(err, errDownloadIntegrity) != tc.integrity {
+			if err == nil || errors.Is(err, ErrIntegrity) != tc.integrity {
 				t.Fatalf("Download error = %v, expected integrity=%v", err, tc.integrity)
 			}
 			if info.Size != 0 {
