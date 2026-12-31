@@ -259,32 +259,7 @@ func (b *BilibiliPlatform) CancelQRLogin(ctx context.Context, cancelID string) e
 
 func (c *Client) fetchNav(ctx context.Context) (*bilibiliNavResponse, error) {
 	var result bilibiliNavResponse
-	err := c.execute(ctx, func() error {
-		req, err := retryablehttp.NewRequestWithContext(ctx, http.MethodGet, "https://api.bilibili.com/x/web-interface/nav", nil)
-		if err != nil {
-			return err
-		}
-		c.setHeaders(req)
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return err
-		}
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("unexpected status %d", resp.StatusCode)
-		}
-		if err := json.Unmarshal(body, &result); err != nil {
-			return err
-		}
-		if result.Code != 0 {
-			return fmt.Errorf("api error: %d %s", result.Code, result.Message)
-		}
-		return nil
-	})
+	err := c.getJSON(ctx, "https://api.bilibili.com/x/web-interface/nav", "login state", &result, &result.Code, &result.Message)
 	if err != nil {
 		return nil, err
 	}
@@ -293,29 +268,7 @@ func (c *Client) fetchNav(ctx context.Context) (*bilibiliNavResponse, error) {
 
 func (c *Client) createQRLogin(ctx context.Context) (*bilibiliQRGenerateResponse, error) {
 	var result bilibiliQRGenerateResponse
-	err := c.execute(ctx, func() error {
-		req, err := retryablehttp.NewRequestWithContext(ctx, http.MethodGet, "https://passport.bilibili.com/x/passport-login/web/qrcode/generate", nil)
-		if err != nil {
-			return err
-		}
-		c.setHeaders(req)
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return err
-		}
-		if err := json.Unmarshal(body, &result); err != nil {
-			return err
-		}
-		if result.Code != 0 {
-			return fmt.Errorf("api error: %d %s", result.Code, result.Message)
-		}
-		return nil
-	})
+	err := c.getJSON(ctx, "https://passport.bilibili.com/x/passport-login/web/qrcode/generate", "login QR code", &result, &result.Code, &result.Message)
 	if err != nil {
 		return nil, err
 	}

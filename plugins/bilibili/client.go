@@ -329,41 +329,7 @@ func (c *Client) GetAudioSongInfo(ctx context.Context, sid int) (*AudioSongInfoD
 	url := fmt.Sprintf("https://www.bilibili.com/audio/music-service-c/web/song/info?sid=%d", sid)
 
 	var result AudioSongInfoResponse
-	err := c.execute(ctx, func() error {
-		req, err := retryablehttp.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err != nil {
-			return err
-		}
-
-		// Set headers, including cookie if available
-		c.setHeaders(req)
-
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return err
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("bilibili: unexpected status code %d: %s", resp.StatusCode, string(body))
-		}
-
-		if err := json.Unmarshal(body, &result); err != nil {
-			return fmt.Errorf("bilibili: decode song info: %w", err)
-		}
-
-		if result.Code != 0 {
-			return apiCodeError(result.Code, result.Message)
-		}
-
-		return nil
-	})
-
+	err := c.getJSON(ctx, url, "song info", &result, &result.Code, &result.Message)
 	if err != nil {
 		return nil, err
 	}
@@ -379,42 +345,7 @@ func (c *Client) GetAudioStreamUrl(ctx context.Context, sid int, quality int) (*
 	url := fmt.Sprintf("https://api.bilibili.com/audio/music-service-c/url?songid=%d&quality=%d&privilege=2&mid=1&platform=pc", sid, quality)
 
 	var result AudioStreamUrlResponse
-	err := c.execute(ctx, func() error {
-		req, err := retryablehttp.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err != nil {
-			return err
-		}
-
-		c.setHeaders(req)
-
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return err
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("bilibili: unexpected status code %d: %s", resp.StatusCode, string(body))
-		}
-
-		if err := json.Unmarshal(body, &result); err != nil {
-			return fmt.Errorf("bilibili: decode stream url info: %w", err)
-		}
-
-		if result.Code != 0 {
-			// Specific handling for common bilibili errors could be added here
-			// 7201006 = Not Found / Taken Down
-			return apiCodeError(result.Code, result.Message)
-		}
-
-		return nil
-	})
-
+	err := c.getJSON(ctx, url, "stream url info", &result, &result.Code, &result.Message)
 	if err != nil {
 		return nil, err
 	}
@@ -432,33 +363,10 @@ func (c *Client) GetLyric(ctx context.Context, lyricUrl string) (string, error) 
 	}
 
 	var lyric string
-	err := c.execute(ctx, func() error {
-		req, err := retryablehttp.NewRequestWithContext(ctx, http.MethodGet, lyricUrl, nil)
-		if err != nil {
-			return err
-		}
-
-		c.setHeaders(req)
-
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return err
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("bilibili: unexpected status code %d fetching lyrics", resp.StatusCode)
-		}
-
+	err := c.get(ctx, lyricUrl, func(body []byte) error {
 		lyric = string(body)
 		return nil
 	})
-
 	if err != nil {
 		return "", err
 	}
@@ -483,39 +391,7 @@ func (c *Client) GetAudioSongLyric(ctx context.Context, sid int) (string, error)
 		Data    *string `json:"data"`
 	}
 
-	err := c.execute(ctx, func() error {
-		req, err := retryablehttp.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
-		if err != nil {
-			return err
-		}
-
-		c.setHeaders(req)
-
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return err
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("bilibili: unexpected status code %d: %s", resp.StatusCode, string(body))
-		}
-
-		if err := json.Unmarshal(body, &result); err != nil {
-			return fmt.Errorf("bilibili: decode song lyric: %w", err)
-		}
-
-		if result.Code != 0 {
-			return apiCodeError(result.Code, result.Message)
-		}
-
-		return nil
-	})
+	err := c.getJSON(ctx, apiURL, "song lyric", &result, &result.Code, &result.Message)
 	if err != nil {
 		return "", err
 	}
@@ -670,40 +546,7 @@ func (c *Client) GetVideoInfo(ctx context.Context, id string) (*VideoInfoData, e
 	}
 
 	var result VideoInfoResponse
-	err := c.execute(ctx, func() error {
-		req, err := retryablehttp.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err != nil {
-			return err
-		}
-
-		c.setHeaders(req)
-
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return err
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("bilibili: unexpected status code %d: %s", resp.StatusCode, string(body))
-		}
-
-		if err := json.Unmarshal(body, &result); err != nil {
-			return fmt.Errorf("bilibili: decode video info: %w", err)
-		}
-
-		if result.Code != 0 {
-			return apiCodeError(result.Code, result.Message)
-		}
-
-		return nil
-	})
-
+	err := c.getJSON(ctx, url, "video info", &result, &result.Code, &result.Message)
 	if err != nil {
 		return nil, err
 	}
@@ -726,38 +569,7 @@ func (c *Client) SearchVideo(ctx context.Context, keyword string, page int) ([]V
 	apiURL := "https://api.bilibili.com/x/web-interface/search/type?" + query.Encode()
 
 	var result VideoSearchResponse
-	err := c.execute(ctx, func() error {
-		req, err := retryablehttp.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
-		if err != nil {
-			return err
-		}
-
-		c.setHeaders(req)
-
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return err
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("bilibili: unexpected status code %d: %s", resp.StatusCode, string(body))
-		}
-
-		if err := json.Unmarshal(body, &result); err != nil {
-			return fmt.Errorf("bilibili: decode video search: %w", err)
-		}
-
-		if result.Code != 0 {
-			return apiCodeError(result.Code, result.Message)
-		}
-		return nil
-	})
+	err := c.getJSON(ctx, apiURL, "video search", &result, &result.Code, &result.Message)
 	if err != nil {
 		return nil, err
 	}
@@ -778,40 +590,7 @@ func (c *Client) GetVideoPlayUrl(ctx context.Context, bvid string, cid int) ([]V
 	url := fmt.Sprintf("https://api.bilibili.com/x/player/playurl?bvid=%s&cid=%d&qn=16&fnval=16", bvid, cid)
 
 	var result VideoPlayUrlResponse
-	err := c.execute(ctx, func() error {
-		req, err := retryablehttp.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err != nil {
-			return err
-		}
-
-		c.setHeaders(req)
-
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return err
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("bilibili: unexpected status code %d: %s", resp.StatusCode, string(body))
-		}
-
-		if err := json.Unmarshal(body, &result); err != nil {
-			return fmt.Errorf("bilibili: decode video play url info: %w", err)
-		}
-
-		if result.Code != 0 {
-			return apiCodeError(result.Code, result.Message)
-		}
-
-		return nil
-	})
-
+	err := c.getJSON(ctx, url, "video play url info", &result, &result.Code, &result.Message)
 	if err != nil {
 		return nil, err
 	}
@@ -882,40 +661,7 @@ func (c *Client) GetVideoSubtitleURL(ctx context.Context, bvid string, cid int, 
 
 	for _, ep := range endpoints {
 		var result VideoSubtitleResponse
-		err := c.execute(ctx, func() error {
-			req, err := retryablehttp.NewRequestWithContext(ctx, http.MethodGet, ep.URL, nil)
-			if err != nil {
-				return err
-			}
-
-			c.setHeaders(req)
-
-			resp, err := c.httpClient.Do(req)
-			if err != nil {
-				return err
-			}
-			defer resp.Body.Close()
-
-			body, err := io.ReadAll(resp.Body)
-			if err != nil {
-				return err
-			}
-
-			if resp.StatusCode != http.StatusOK {
-				return fmt.Errorf("bilibili: unexpected status code %d: %s", resp.StatusCode, string(body))
-			}
-
-			if err := json.Unmarshal(body, &result); err != nil {
-				return fmt.Errorf("bilibili: decode subtitle list: %w", err)
-			}
-
-			if result.Code != 0 {
-				return apiCodeError(result.Code, result.Message)
-			}
-
-			return nil
-		})
-
+		err := c.getJSON(ctx, ep.URL, "subtitle list", &result, &result.Code, &result.Message)
 		if err != nil {
 			lastErr = err
 			if c.logger != nil {
@@ -1005,36 +751,7 @@ func (c *Client) GetVideoSubtitleLines(ctx context.Context, subtitleURL string) 
 	}
 
 	var result SubtitleBodyResponse
-	err := c.execute(ctx, func() error {
-		req, err := retryablehttp.NewRequestWithContext(ctx, http.MethodGet, subtitleURL, nil)
-		if err != nil {
-			return err
-		}
-
-		c.setHeaders(req)
-
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-
-		body, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return err
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("bilibili: unexpected status code %d fetching subtitle body", resp.StatusCode)
-		}
-
-		if err := json.Unmarshal(body, &result); err != nil {
-			return fmt.Errorf("bilibili: decode subtitle body: %w", err)
-		}
-
-		return nil
-	})
-
+	err := c.getJSON(ctx, subtitleURL, "subtitle body", &result, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1058,6 +775,44 @@ func apiCodeError(code int, message string) error {
 func isNonRetryable(err error) bool {
 	var target *nonRetryableError
 	return errors.As(err, &target)
+}
+
+// get requests rawURL, with retries, and passes the body of a 200 answer to parse.
+func (c *Client) get(ctx context.Context, rawURL string, parse func(body []byte) error) error {
+	return c.execute(ctx, func() error {
+		req, err := retryablehttp.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return err
+		}
+		c.setHeaders(req)
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("bilibili: unexpected status code %d: %s", resp.StatusCode, string(body))
+		}
+		return parse(body)
+	})
+}
+
+// getJSON decodes the answer of rawURL into result. code and message point into
+// result; they are nil for answers without a business code.
+func (c *Client) getJSON(ctx context.Context, rawURL, what string, result any, code *int, message *string) error {
+	return c.get(ctx, rawURL, func(body []byte) error {
+		if err := json.Unmarshal(body, result); err != nil {
+			return fmt.Errorf("bilibili: decode %s: %w", what, err)
+		}
+		if code != nil && *code != 0 {
+			return apiCodeError(*code, *message)
+		}
+		return nil
+	})
 }
 
 func (c *Client) execute(ctx context.Context, fn func() error) error {
