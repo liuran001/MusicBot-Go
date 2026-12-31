@@ -194,7 +194,7 @@ func TestClientGetPCPlaylistJSONUsesWindowsContract(t *testing.T) {
 				t.Fatalf("legacy cnt parameter present: %q", query.Get("cnt"))
 			}
 			for key, want := range map[string]string{
-				"User-Agent":               "LunaPC/3.3.0(359450208)",
+				"User-Agent":               sodaPCUserAgent,
 				"Cookie":                   cookie,
 				"x-luna-background-type":   "foreground",
 				"x-luna-is-background-req": "0",
@@ -238,7 +238,7 @@ func TestClientFetchTrackWebUsesH5Contract(t *testing.T) {
 			if req.Method != http.MethodGet {
 				t.Fatalf("request method = %q, want GET", req.Method)
 			}
-			if req.URL.Scheme != "https" || req.URL.Host != "beta-luna.douyin.com" || req.URL.Path != "/luna/h5/seo_track" {
+			if req.URL.Scheme != "https" || req.URL.Host != "api.qishui.com" || req.URL.Path != "/luna/h5/seo_track" {
 				t.Fatalf("request URL = %q", req.URL.String())
 			}
 			if req.URL.RawQuery != "device_platform=web&track_id="+trackID {
@@ -247,8 +247,8 @@ func TestClientFetchTrackWebUsesH5Contract(t *testing.T) {
 			if got := req.Header.Get("User-Agent"); got != sodaUserAgent {
 				t.Fatalf("User-Agent = %q, want %q", got, sodaUserAgent)
 			}
-			if got := req.Header.Get("Cookie"); got != cookie {
-				t.Fatalf("Cookie = %q, want %q", got, cookie)
+			if got := req.Header.Get("Cookie"); got != "" {
+				t.Fatalf("account cookie sent to the public H5 page: %q", got)
 			}
 			if got := req.Header.Get("Accept"); got != "application/json, text/plain, */*" {
 				t.Fatalf("Accept = %q", got)
@@ -327,8 +327,11 @@ func TestClientFetchDownloadInfoUsesSignedPlayerURLOnceAndReturnsKbps(t *testing
 	)
 	playerInfoRequests := 0
 	client := &Client{httpClient: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if resp := newEndpointsUnavailable(req); resp != nil {
+			return resp, nil
+		}
 		switch {
-		case req.URL.Host == "beta-luna.douyin.com" && req.URL.Path == "/luna/h5/seo_track":
+		case req.URL.Host == "api.qishui.com" && req.URL.Path == "/luna/h5/seo_track":
 			return sodaHTTPResponse(req, trackDetailBody), nil
 		case req.URL.String() == playerInfoURL:
 			if req.Header.Get("Cookie") != "" {

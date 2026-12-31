@@ -19,7 +19,7 @@ func TestAccountStatusPublicPreviewDoesNotConfirmCookie(t *testing.T) {
 				body = `{}`
 			case req.URL.Host == "www.douyin.com" && req.URL.Path == "/passport/web/account/info/":
 				body = `{"data":{}}`
-			case req.URL.Host == "beta-luna.douyin.com" && req.URL.Path == "/luna/h5/seo_track":
+			case req.URL.Host == "api.qishui.com" && req.URL.Path == "/luna/h5/seo_track":
 				body = `{"status_code":0,"seo_track":{"track":{"id":"7620326800652224539","name":"Public Preview"}},"track_player":{"url_player_info":"https://player.example.com/preview"}}`
 			case req.URL.Host == "player.example.com" && req.URL.Path == "/preview":
 				body = `{"Result":{"Data":{"PlayInfoList":[{"MainPlayUrl":"https://audio.example.com/preview.m4a","Size":1024,"Bitrate":128,"Format":"m4a","Quality":"higher"}]}}}`

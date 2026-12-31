@@ -28,6 +28,9 @@ func newSodaTestClient(serverURL string) *Client {
 		httpClient: &http.Client{
 			Timeout: 5 * time.Second,
 			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if resp := newEndpointsUnavailable(req); resp != nil {
+					return resp, nil
+				}
 				clone := req.Clone(req.Context())
 				rewritten := *clone.URL
 				rewritten.Scheme = target.Scheme

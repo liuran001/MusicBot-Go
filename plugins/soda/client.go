@@ -225,6 +225,8 @@ type sodaPlayInfo struct {
 	Format        string  `json:"Format"`
 	Quality       string  `json:"Quality"`
 	Duration      float64 `json:"Duration"`
+	// Codec is only known for media-player streams.
+	Codec string `json:"-"`
 }
 
 type sodaPlaylistMeta struct {
@@ -290,6 +292,11 @@ func (c *Client) Search(ctx context.Context, keyword string, limit int) ([]platf
 	}
 	if limit <= 0 {
 		limit = 10
+	}
+	if tracks, err := c.searchCarTracks(ctx, keyword, limit); err == nil && len(tracks) > 0 {
+		return tracks, nil
+	} else if c.logger != nil {
+		c.logger.Debug("soda: car search unusable, fallback to app search", "err", err)
 	}
 	params := url.Values{}
 	params.Set("q", keyword)
@@ -468,6 +475,11 @@ func (c *Client) SearchPlaylist(ctx context.Context, keyword string, limit int) 
 	if limit <= 0 {
 		limit = 10
 	}
+	if playlists, err := c.searchCarPlaylists(ctx, keyword, limit); err == nil && len(playlists) > 0 {
+		return playlists, nil
+	} else if c.logger != nil {
+		c.logger.Debug("soda: car playlist search unusable, fallback to app search", "err", err)
+	}
 	params := url.Values{}
 	params.Set("q", keyword)
 	params.Set("cursor", "0")
@@ -626,6 +638,18 @@ func (c *Client) FetchDownloadInfo(ctx context.Context, trackID string, quality 
 	if trackID == "" {
 		return nil, platform.NewNotFoundError("soda", "track", trackID)
 	}
+	info, err := c.fetchMediaPlayer(ctx, trackID, quality, c.Cookie())
+	if err == nil {
+		return info, nil
+	}
+	if c.logger != nil {
+		c.logger.Debug("soda: media-player unusable, fallback to H5", "track_id", trackID, "err", err)
+	}
+	return c.fetchH5DownloadInfo(ctx, trackID, quality)
+}
+
+// fetchH5DownloadInfo resolves the signed player URL of the public H5 page.
+func (c *Client) fetchH5DownloadInfo(ctx context.Context, trackID string, quality platform.Quality) (*platform.DownloadInfo, error) {
 	resp, err := c.fetchTrackWeb(ctx, trackID)
 	if err != nil {
 		return nil, err
@@ -677,41 +701,11 @@ func (c *Client) FetchDownloadInfo(ctx context.Context, trackID string, quality 
 		}
 		c.logger.Debug("soda: available play infos", "track_id", trackID, "choices", strings.Join(choices, ","), "requested_quality", quality.String())
 	}
-	playInfo := selectSodaPlayInfo(playInfos, quality)
-	if playInfo == nil {
+	info := c.downloadInfoFrom(playInfos, trackID, quality)
+	if info == nil {
 		return nil, platform.NewUnavailableError("soda", "track", trackID)
 	}
-	if c.logger != nil {
-		c.logger.Debug("soda: selected play info", "track_id", trackID, "quality_label", playInfo.Quality, "format", playInfo.Format, "bitrate", playInfo.Bitrate, "size", playInfo.Size, "requested_quality", quality.String())
-	}
-	rawURL := firstNonEmptyString(playInfo.MainPlayURL, playInfo.BackupPlayURL)
-	if strings.TrimSpace(rawURL) == "" {
-		return nil, platform.NewUnavailableError("soda", "track", trackID)
-	}
-	bitrate := playInfo.Bitrate
-	if bitrate <= 0 && playInfo.Duration > 0 && playInfo.Size > 0 {
-		bitrate = int(float64(playInfo.Size) * 8 / playInfo.Duration / 1000)
-	}
-	format := strings.TrimSpace(strings.ToLower(playInfo.Format))
-	if format == "" {
-		format = "m4a"
-	}
-	headers := map[string]string{"User-Agent": sodaUserAgent, "X-Soda-Play-Auth": playInfo.PlayAuth}
-	qualityLevel := mapSodaQuality(playInfo, bitrate)
-	candidates := make([]string, 0, 1)
-	if backup := strings.TrimSpace(playInfo.BackupPlayURL); backup != "" && backup != rawURL {
-		candidates = append(candidates, backup)
-	}
-	return &platform.DownloadInfo{
-		URL:           rawURL,
-		CandidateURLs: candidates,
-		Headers:       headers,
-		Size:          playInfo.Size,
-		Format:        format,
-		Bitrate:       bitrate,
-		Quality:       qualityLevel,
-		Downloader:    c.DownloadAndDecrypt,
-	}, nil
+	return info, nil
 }
 
 // sodaPlayInfoIsShorterThanTrack compares the selected media's declared
@@ -745,15 +739,7 @@ func (c *Client) downloadAndDecryptOnce(ctx context.Context, rawURL string, info
 		}
 		req.Header.Set(k, v)
 	}
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return 0, redactSodaRequestError(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("download failed with status %d", resp.StatusCode)
-	}
-	encryptedData, err := io.ReadAll(resp.Body)
+	encryptedData, err := c.readMedia(req)
 	if err != nil {
 		return 0, err
 	}

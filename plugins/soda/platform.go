@@ -90,13 +90,19 @@ func selectSodaPlayInfo(playInfos []sodaPlayInfo, quality platform.Quality) *sod
 		if base == 0 {
 			base = item.Bitrate
 		}
+		if quality < platform.QualityLossless && (qualityName == "lossless" || item.Codec == "flac") {
+			// Never answer a lossy request with a much larger lossless file.
+			return 1
+		}
 		switch quality {
 		case platform.QualityLossless:
 			if qualityName == "lossless" {
 				base += 1000000
 			}
 		case platform.QualityHiRes:
-			if qualityName == "lossless" {
+			if qualityName == "hi_res" && item.Codec == "flac" {
+				base += 1100000
+			} else if qualityName == "lossless" {
 				base += 1000000
 			} else if qualityName == "hi_res" {
 				base += 900000
@@ -138,14 +144,26 @@ func mapSodaQuality(playInfo *sodaPlayInfo, bitrate int) platform.Quality {
 		bitrate = playInfo.Bitrate
 	}
 	qualityName := ""
+	format := ""
 	if playInfo != nil {
 		qualityName = strings.ToLower(strings.TrimSpace(playInfo.Quality))
+		format = strings.ToLower(strings.TrimSpace(playInfo.Format + " " + playInfo.Codec))
 	}
+	// 按实际编码与码率判定，不盲信服务端档位标签：汽水的 hi_res/spatial 档
+	// 实际可能只是 ~325kbps 的 AAC，不应映射为 hires。
+	losslessCodec := strings.Contains(format, "flac") || strings.Contains(format, "alac")
 	switch {
 	case qualityName == "lossless":
 		return platform.QualityLossless
+	case losslessCodec && bitrate >= 500:
+		// 无损编码且高码率：真 hi-res / 无损流。
+		if qualityName == "hi_res" || qualityName == "spatial" || qualityName == "highest" {
+			return platform.QualityHiRes
+		}
+		return platform.QualityLossless
 	case qualityName == "hi_res" || qualityName == "spatial":
-		return platform.QualityHiRes
+		// 汽水当前下发的 hi_res/spatial 档实际是 ~325kbps AAC，映射为 high。
+		return platform.QualityHigh
 	case qualityName == "highest" || qualityName == "high":
 		return platform.QualityHigh
 	case bitrate >= 192:

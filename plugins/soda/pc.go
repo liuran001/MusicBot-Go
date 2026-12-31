@@ -41,15 +41,19 @@ func (c *Client) getLunaJSON(ctx context.Context, path string, query url.Values)
 }
 
 func (c *Client) getPCPlaylistJSON(ctx context.Context, query url.Values) ([]byte, error) {
-	params := sodaPCAppParams()
+	params := c.pcAppParams()
 	for _, key := range []string{"playlist_id", "cursor", "count"} {
 		params.Set(key, query.Get(key))
 	}
+	localUser := "0"
+	if c.Cookie() != "" {
+		localUser = "1"
+	}
 	body, err := c.getPublicJSONWithHeaders(ctx, "https://api.qishui.com/luna/pc/playlist/detail?"+params.Encode(), map[string]string{
-		"User-Agent":               "LunaPC/3.3.0(359450208)",
+		"User-Agent":               sodaPCUserAgent,
 		"x-luna-background-type":   "foreground",
 		"x-luna-is-background-req": "0",
-		"x-luna-is-local-user":     "1",
+		"x-luna-is-local-user":     localUser,
 	})
 	if err != nil {
 		return nil, err
@@ -77,13 +81,16 @@ func (c *Client) getPublicJSONWithHeaders(ctx context.Context, rawURL string, he
 	return body, err
 }
 
+// fetchTrackWeb reads the public H5 page data. It needs no login, so the account
+// cookie stays out of it.
 func (c *Client) fetchTrackWeb(ctx context.Context, trackID string) (*sodaTrackV2Response, error) {
 	trackID = strings.TrimSpace(trackID)
 	if trackID == "" {
 		return nil, platform.NewNotFoundError("soda", "track", trackID)
 	}
 	params := url.Values{"device_platform": {"web"}, "track_id": {trackID}}
-	body, err := c.getJSON(ctx, "https://beta-luna.douyin.com/luna/h5/seo_track?"+params.Encode())
+	anonymous := &Client{httpClient: c.httpClient}
+	body, err := anonymous.getJSON(ctx, "https://api.qishui.com/luna/h5/seo_track?"+params.Encode())
 	if err != nil {
 		return nil, err
 	}
@@ -191,10 +198,8 @@ func sodaSearchParams() url.Values {
 	return params
 }
 
-func sodaPCAppParams() url.Values {
-	now := time.Now().UnixMilli()
-	deviceID := strconv.FormatInt(now, 10)
-	iid := strconv.FormatInt(now+1, 10)
+func (c *Client) pcAppParams() url.Values {
+	deviceID, iid := c.pcDevice()
 
 	params := url.Values{}
 	params.Set("aid", "386088")
@@ -206,8 +211,8 @@ func sodaPCAppParams() url.Values {
 	params.Set("device_id", deviceID)
 	params.Set("cdid", "")
 	params.Set("iid", iid)
-	params.Set("version_name", "3.3.0")
-	params.Set("version_code", "30030000")
+	params.Set("version_name", sodaPCVersionName)
+	params.Set("version_code", sodaPCVersionCode)
 	params.Set("channel", "official")
 	params.Set("build_mode", "master")
 	params.Set("network_carrier", "")
