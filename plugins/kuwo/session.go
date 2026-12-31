@@ -51,10 +51,6 @@ func validSessionCookie(value string) bool {
 	return true
 }
 
-func (c *Client) ensureSession(ctx context.Context) error {
-	return c.ensureSessionForURL(ctx, c.endpoints.home)
-}
-
 func (c *Client) ensureSessionForURL(ctx context.Context, signedURL string) error {
 	if c == nil {
 		return fmt.Errorf("kuwo: nil client")

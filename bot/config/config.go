@@ -846,12 +846,6 @@ func IsBotProfileKey(key string) bool {
 	return false
 }
 
-// BotProfileFieldLimit returns Telegram's max character length for a profile
-// field, or 0 if the key is not a recognized field.
-func BotProfileFieldLimit(key string) int {
-	return BotProfileLimits[strings.ToLower(strings.TrimSpace(key))]
-}
-
 // loadBotProfiles reads every [bot_profile.<lang>] section into c.botProfiles.
 func loadBotProfiles(cfg *ini.File, c *Config) {
 	for _, section := range cfg.Sections() {

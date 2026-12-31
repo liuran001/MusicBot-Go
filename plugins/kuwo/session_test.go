@@ -31,8 +31,8 @@ func TestSessionRejectsInvalidHomepageCookies(t *testing.T) {
 			defer server.Close()
 
 			client := newClientWithEndpoints(time.Second, nil, kuwoEndpoints{home: server.URL, search: server.URL, detail: server.URL})
-			if err := client.ensureSession(context.Background()); err == nil {
-				t.Fatal("ensureSession() unexpectedly accepted invalid cookie")
+			if err := client.ensureSessionForURL(context.Background(), client.endpoints.home); err == nil {
+				t.Fatal("ensureSessionForURL() unexpectedly accepted invalid cookie")
 			}
 		})
 	}
@@ -54,8 +54,8 @@ func TestSessionAcceptsValidCookieFromHomepageErrorResponse(t *testing.T) {
 		search: server.URL + "/search",
 		detail: server.URL + "/detail",
 	})
-	if err := client.ensureSession(context.Background()); err != nil {
-		t.Fatalf("ensureSession() = %v, want valid response cookie to win over homepage status", err)
+	if err := client.ensureSessionForURL(context.Background(), client.endpoints.home); err != nil {
+		t.Fatalf("ensureSessionForURL() = %v, want valid response cookie to win over homepage status", err)
 	}
 }
 
@@ -88,11 +88,11 @@ func TestSessionCachesCookieAndRefreshesOnce(t *testing.T) {
 	defer server.Close()
 
 	client := newClientWithEndpoints(time.Second, nil, kuwoEndpoints{home: server.URL + "/", search: server.URL + "/search", detail: server.URL + "/detail"})
-	if err := client.ensureSession(context.Background()); err != nil {
-		t.Fatalf("first ensureSession() = %v", err)
+	if err := client.ensureSessionForURL(context.Background(), client.endpoints.home); err != nil {
+		t.Fatalf("first ensureSessionForURL() = %v", err)
 	}
-	if err := client.ensureSession(context.Background()); err != nil {
-		t.Fatalf("cached ensureSession() = %v", err)
+	if err := client.ensureSessionForURL(context.Background(), client.endpoints.home); err != nil {
+		t.Fatalf("cached ensureSessionForURL() = %v", err)
 	}
 	mu.Lock()
 	if homeCalls != 1 {
@@ -555,13 +555,13 @@ func TestSessionWaiterReturnsWhenRefreshContextIsCancelled(t *testing.T) {
 
 	client := newClientWithEndpoints(time.Second, nil, kuwoEndpoints{home: server.URL + "/", search: server.URL + "/search", detail: server.URL + "/detail"})
 	leaderErr := make(chan error, 1)
-	go func() { leaderErr <- client.ensureSession(context.Background()) }()
+	go func() { leaderErr <- client.ensureSessionForURL(context.Background(), client.endpoints.home) }()
 	<-refreshStarted
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	waiterErr := make(chan error, 1)
-	go func() { waiterErr <- client.ensureSession(ctx) }()
+	go func() { waiterErr <- client.ensureSessionForURL(ctx, client.endpoints.home) }()
 	select {
 	case err := <-waiterErr:
 		if !errors.Is(err, context.Canceled) {

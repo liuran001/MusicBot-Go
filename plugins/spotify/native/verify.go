@@ -26,30 +26,6 @@ type VerifyResult struct {
 // storage-resolve, and the widevine-license endpoints.
 const spclientHost = "https://spclient.wg.spotify.com"
 
-// VerifyWidevineWithToken runs the AAC+Widevine resolution chain using an
-// already-connected session's spclient bearer token, EXCEPT the final license
-// decrypt (which needs a real Widevine device). It proves whether the OAuth /
-// login5 token is accepted by the web-stream endpoints:
-//
-//	metadata/4/track  ->  storage-resolve (CDN url)  ->  seektable (PSSH)
-//	->  widevine-license POST (does the token sign a license?)
-//
-// trackID is a base62 Spotify track id. challenge is an opaque Widevine license
-// challenge (may be a dummy probe to see if the endpoint accepts the token).
-func (c *Client) VerifyWidevineWithToken(ctx context.Context, trackID string) (*VerifyResult, error) {
-	c.mu.Lock()
-	sess, err := c.ensureSession(ctx)
-	c.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	token, err := sess.AccessToken(ctx)
-	if err != nil {
-		return &VerifyResult{}, fmt.Errorf("get access token: %w", err)
-	}
-	return c.probeWidevineChain(ctx, token, trackID, "login5")
-}
-
 // VerifyWidevineRawToken probes the same chain but with a raw OAuth/web access
 // token, WITHOUT going through the access point. This isolates whether the
 // spclient HTTPS path (metadata/storage-resolve/license) accepts the token,

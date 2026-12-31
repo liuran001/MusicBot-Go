@@ -143,17 +143,3 @@ func TestSwitchAndCloseMarkers(t *testing.T) {
 		t.Errorf("closeSession = %v, want 5 zeros", cl.Bytes())
 	}
 }
-
-func TestFilterFairPlayKeys(t *testing.T) {
-	filtered := filterFairPlayKeys(testALACMediaPlaylist)
-	// PlayReady and Widevine key lines must be gone; FairPlay kept.
-	if containsSub(filtered, "com.microsoft.playready") {
-		t.Error("playready key not filtered")
-	}
-	if containsSub(filtered, "urn:uuid:edef8ba9") {
-		t.Error("widevine key not filtered")
-	}
-	if !containsSub(filtered, "streamingkeydelivery") {
-		t.Error("fairplay key was wrongly removed")
-	}
-}

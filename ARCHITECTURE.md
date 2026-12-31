@@ -42,7 +42,6 @@ MusicBot-Go/
 │   │       ├── recognize.go     # 听歌识曲
 │   │       └── router.go        # 路由注册
 │   ├── worker/                  # 并发工作池
-│   ├── updater/                 # 配置与脚本插件热重载
 │   ├── util/                    # 通用工具
 │   ├── interfaces.go            # 全局接口定义
 │   └── types.go                 # 全局类型定义

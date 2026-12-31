@@ -44,15 +44,6 @@ func LongPollingParams() *telego.GetUpdatesParams {
 	}
 }
 
-// WebhookParams builds webhook params with explicit allowed updates.
-func WebhookParams(url string, secret string) *telego.SetWebhookParams {
-	params := &telego.SetWebhookParams{URL: url, AllowedUpdates: AllowedUpdates()}
-	if secret != "" {
-		params.SecretToken = secret
-	}
-	return params
-}
-
 // Bot wraps telego with application configuration.
 type Bot struct {
 	client   *telego.Bot
@@ -150,11 +141,6 @@ func New(cfg *config.Config, logger botpkg.Logger) (*Bot, error) {
 	return &Bot{client: client, upload: upload, config: cfg, logger: logger}, nil
 }
 
-// Start begins polling updates and blocks until context is canceled.
-func (b *Bot) Start(ctx context.Context) {
-	_ = ctx
-}
-
 // Client exposes the underlying bot client.
 func (b *Bot) Client() *telego.Bot {
 	return b.client
@@ -181,24 +167,6 @@ func (b *Bot) GetMe(ctx context.Context) (*telego.BotFullInfo, error) {
 	return b.client.GetMe(ctx)
 }
 
-// SendMessage is a convenience wrapper for sending a text message.
-func (b *Bot) SendMessage(ctx context.Context, chatID int64, text string) (*telego.Message, error) {
-	parseMode := ""
-	params := &telego.SendMessageParams{ChatID: telego.ChatID{ID: chatID}, Text: text, ParseMode: parseMode}
-	maybeApplyAprilFoolsTextPrankToSendMessage(b.client.Username(), params)
-	return b.client.SendMessage(ctx, params)
-}
-
-// SendChatAction sends a chat action.
-func (b *Bot) SendChatAction(ctx context.Context, chatID int64, action string) error {
-	return b.client.SendChatAction(ctx, &telego.SendChatActionParams{ChatID: telego.ChatID{ID: chatID}, Action: action})
-}
-
-// SetWebhook configures webhook and starts the webhook handler.
-func (b *Bot) SetWebhook(ctx context.Context, url string, secret string) error {
-	return b.client.SetWebhook(ctx, WebhookParams(url, secret))
-}
-
 type telegoLogger struct {
 	logger   botpkg.Logger
 	botToken string
@@ -223,9 +191,4 @@ func (l telegoLogger) redactBotToken(value string) string {
 		return value
 	}
 	return strings.ReplaceAll(value, l.botToken, "[REDACTED]")
-}
-
-// WithTimeout returns a context with timeout for Telegram requests.
-func WithTimeout(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, d)
 }

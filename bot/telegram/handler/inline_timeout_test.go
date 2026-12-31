@@ -53,7 +53,7 @@ func TestPrepareInlineSongWithTimeout_UsesProcessTimeout(t *testing.T) {
 	}
 
 	start := time.Now()
-	_, err := h.prepareInlineSongWithTimeout(context.Background(), nil, 123, "tester", "netease", "track-1", "", nil)
+	_, err := h.prepareInlineSongWithTimeoutFor(context.Background(), nil, 123, 0, false, "tester", "netease", "track-1", "", nil, nil)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want context deadline exceeded", err)
 	}
@@ -72,7 +72,7 @@ func TestPrepareInlineSongWithTimeout_PreservesCallerCancellation(t *testing.T) 
 	ctx = withDownloadWorkAdmission(ctx)
 	result := make(chan error, 1)
 	go func() {
-		_, err := h.prepareInlineSongWithTimeout(ctx, nil, 123, "tester", "netease", "track-1", "", nil)
+		_, err := h.prepareInlineSongWithTimeoutFor(ctx, nil, 123, 0, false, "tester", "netease", "track-1", "", nil, nil)
 		result <- err
 	}()
 	select {

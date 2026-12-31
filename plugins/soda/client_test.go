@@ -424,16 +424,14 @@ func TestClientDownloadAndDecrypt_LosslessMP4KeepsDecryptedData(t *testing.T) {
 
 	originalProbe := sodaProbeAudioCodec
 	originalEnsure := sodaEnsurePlayableFLAC
-	originalDecrypt := sodaDecryptAudio
 	originalDecryptWithLog := sodaDecryptAudioWithLog
 	t.Cleanup(func() {
 		sodaProbeAudioCodec = originalProbe
 		sodaEnsurePlayableFLAC = originalEnsure
-		sodaDecryptAudio = originalDecrypt
 		sodaDecryptAudioWithLog = originalDecryptWithLog
 	})
 
-	sodaDecryptAudio = func(data []byte, playAuth string) ([]byte, error) {
+	sodaDecryptAudioWithLog = func(data []byte, playAuth string, _ bot.Logger) ([]byte, error) {
 		if string(data) != string(rawData) {
 			return nil, fmt.Errorf("unexpected encrypted data: %q", string(data))
 		}
@@ -441,9 +439,6 @@ func TestClientDownloadAndDecrypt_LosslessMP4KeepsDecryptedData(t *testing.T) {
 			return nil, fmt.Errorf("unexpected play auth: %q", playAuth)
 		}
 		return append([]byte(nil), decryptedData...), nil
-	}
-	sodaDecryptAudioWithLog = func(data []byte, playAuth string, _ bot.Logger) ([]byte, error) {
-		return sodaDecryptAudio(data, playAuth)
 	}
 	sodaProbeAudioCodec = func(filePath string) (string, error) {
 		data, err := os.ReadFile(filePath)

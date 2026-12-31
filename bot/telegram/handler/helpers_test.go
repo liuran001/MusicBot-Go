@@ -433,7 +433,7 @@ func TestSearchTracksWithFallback_PrimarySuccess(t *testing.T) {
 	mgr.Register(primary)
 	mgr.Register(fallback)
 
-	tracks, usedPlatform, usedFallback, err := searchTracksWithFallback(context.Background(), mgr, "netease", "qqmusic", "k", func(platformName string) int { return 10 }, true)
+	tracks, usedPlatform, usedFallback, err := searchTracksWithFallbackLimited(context.Background(), mgr, nil, 0, "netease", "qqmusic", "k", func(platformName string) int { return 10 }, true)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -454,7 +454,7 @@ func TestSearchTracksWithFallback_FallbackOnEmpty(t *testing.T) {
 		return []platform.Track{{ID: "2", Title: "fallback"}}, nil
 	}})
 
-	tracks, usedPlatform, usedFallback, err := searchTracksWithFallback(context.Background(), mgr, "netease", "qqmusic", "k", nil, true)
+	tracks, usedPlatform, usedFallback, err := searchTracksWithFallbackLimited(context.Background(), mgr, nil, 0, "netease", "qqmusic", "k", nil, true)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -472,7 +472,7 @@ func TestSearchTracksWithFallback_FallbackOnError(t *testing.T) {
 		return []platform.Track{{ID: "2", Title: "fallback"}}, nil
 	}})
 
-	tracks, usedPlatform, usedFallback, err := searchTracksWithFallback(context.Background(), mgr, "netease", "qqmusic", "k", nil, true)
+	tracks, usedPlatform, usedFallback, err := searchTracksWithFallbackLimited(context.Background(), mgr, nil, 0, "netease", "qqmusic", "k", nil, true)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -490,7 +490,7 @@ func TestSearchTracksWithFallback_NoFallbackWhenDisabled(t *testing.T) {
 		return []platform.Track{{ID: "2", Title: "fallback"}}, nil
 	}})
 
-	tracks, usedPlatform, usedFallback, err := searchTracksWithFallback(context.Background(), mgr, "netease", "qqmusic", "k", nil, false)
+	tracks, usedPlatform, usedFallback, err := searchTracksWithFallbackLimited(context.Background(), mgr, nil, 0, "netease", "qqmusic", "k", nil, false)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -509,7 +509,7 @@ func TestSearchTracksWithFallback_PrimaryUnsupported(t *testing.T) {
 		return []platform.Track{{ID: "2", Title: "fallback"}}, nil
 	}})
 
-	tracks, usedPlatform, usedFallback, err := searchTracksWithFallback(context.Background(), mgr, "netease", "qqmusic", "k", nil, true)
+	tracks, usedPlatform, usedFallback, err := searchTracksWithFallbackLimited(context.Background(), mgr, nil, 0, "netease", "qqmusic", "k", nil, true)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -522,7 +522,7 @@ func TestSearchTracksWithFallback_PrimaryUnsupportedNoFallback(t *testing.T) {
 	mgr := newStubManager()
 	mgr.Register(&fallbackTestPlatform{name: "netease", supportsSearch: false})
 
-	_, _, _, err := searchTracksWithFallback(context.Background(), mgr, "netease", "qqmusic", "k", nil, true)
+	_, _, _, err := searchTracksWithFallbackLimited(context.Background(), mgr, nil, 0, "netease", "qqmusic", "k", nil, true)
 	if !errors.Is(err, platform.ErrUnsupported) {
 		t.Fatalf("expected ErrUnsupported, got %v", err)
 	}

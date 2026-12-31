@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	librespot "github.com/devgianlu/go-librespot"
-	"github.com/devgianlu/go-librespot/ap"
 	"golang.org/x/oauth2"
 	spotifyoauth2 "golang.org/x/oauth2/spotify"
 )
@@ -50,41 +49,4 @@ func (c *Client) ManualExchangeToken(ctx context.Context, code, verifier, redire
 		return "", fmt.Errorf("native: oauth exchange failed: %w", err)
 	}
 	return token.AccessToken, nil
-}
-
-// ManualExchange completes login using the pasted code and the verifier from
-// ManualAuthURL, connects to Spotify, and persists the reusable credentials.
-func (c *Client) ManualExchange(ctx context.Context, code, verifier, redirectURI string) error {
-	conf := c.oauthConfig(redirectURI)
-	token, err := conf.Exchange(ctx, code, oauth2.VerifierOption(verifier))
-	if err != nil {
-		return fmt.Errorf("native: oauth exchange failed: %w", err)
-	}
-	username, _ := token.Extra("username").(string)
-
-	deviceID := newDeviceID()
-	sess, err := connect(ctx, c.log, deviceID, c.httpClient, func(ctx context.Context, apc *ap.Accesspoint) error {
-		return apc.ConnectSpotifyToken(ctx, username, token.AccessToken)
-	})
-	if err != nil {
-		return err
-	}
-	defer sess.Close()
-
-	st := &storedState{
-		DeviceID: deviceID,
-		Username: sess.Username(),
-		Data:     sess.StoredCredentials(),
-	}
-	if len(st.Data) == 0 {
-		return fmt.Errorf("native: login produced no reusable credentials")
-	}
-	if err := c.saveState(st); err != nil {
-		return fmt.Errorf("native: failed persisting credentials: %w", err)
-	}
-
-	c.mu.Lock()
-	c.state = st
-	c.mu.Unlock()
-	return nil
 }

@@ -27,17 +27,7 @@ const (
 	directFLACProbeTimeout      = 30 * time.Second
 )
 
-var (
-	// Retained as a production-observed fixture for compatibility tests. The
-	// parser never trusts these payload bytes; it proves the preceding FLAC
-	// frame and accepts any uniquely bounded Kuwo envelope.
-	knownDirectFLACTrailer = []byte{
-		0xf0, 0x00, 0xff, 0x0f, 0x44,
-		0x44, 0x40, 0x48, 0x46, 0x3c,
-		0x36, 0x0e, 0x55, 0xff, 0xf0,
-	}
-	errDirectFLACIntegrity = errors.New("kuwo: direct FLAC integrity check failed")
-)
+var errDirectFLACIntegrity = errors.New("kuwo: direct FLAC integrity check failed")
 
 type directFLACTrailerProbe struct {
 	rawSize    int64

@@ -277,15 +277,6 @@ func (h *LyricHandler) resolveDefaultPlatform(ctx context.Context, message *tele
 	return platformName
 }
 
-// parseTrailingLyricFormat strips a recognized trailing format token (e.g.
-// "ttml", "yrc", "qrc") from the argument text, returning the remaining text
-// and the resolved format. When no format token is present it returns the
-// original text and "lrc".
-func parseTrailingLyricFormat(text string) (rest, format string) {
-	rest, format, _ = parseTrailingLyricFormatExplicit(text)
-	return rest, format
-}
-
 // parseTrailingLyricFormatExplicit is parseTrailingLyricFormat plus an explicit
 // flag reporting whether a format token was actually present. Callers use it to
 // fall back to the per-scope default format when the user did not specify one.

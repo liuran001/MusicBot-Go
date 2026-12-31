@@ -38,7 +38,6 @@ var (
 	sodaValidateAudioFile   = validateSodaAudioFile
 	sodaEnsurePlayableFLAC  = ensureSodaPlayableLosslessFLAC
 	sodaProbeAudioCodec     = probeAudioCodec
-	sodaDecryptAudio        = decryptSodaAudio
 	sodaDecryptAudioWithLog = decryptSodaAudioWithLogger
 )
 
@@ -1264,10 +1263,6 @@ func parseSodaLyricLines(lrc string) []platform.LyricLine {
 		})
 	}
 	return result
-}
-
-func decryptSodaAudio(fileData []byte, playAuth string) ([]byte, error) {
-	return decryptSodaAudioWithLogger(fileData, playAuth, nil)
 }
 
 func decryptSodaAudioWithLogger(fileData []byte, playAuth string, logger bot.Logger) ([]byte, error) {

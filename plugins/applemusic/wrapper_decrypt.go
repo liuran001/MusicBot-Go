@@ -2,7 +2,6 @@ package applemusic
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -282,51 +281,4 @@ func sanitizeInit(init *mp4.InitSegment) error {
 	stsd.Children = stsd.Children[:1]
 	stsd.SampleCount = 1
 	return nil
-}
-
-// filterFairPlayKeys keeps only the FairPlay EXT-X-KEY lines (the wrapper needs
-// the skd:// URI). Mirrors runv2's filterResponse — m3u8 libraries don't handle
-// multiple keys per segment, so PlayReady/Widevine key lines are dropped.
-func filterFairPlayKeys(playlist string) string {
-	var buf bytes.Buffer
-	for _, line := range splitLines(playlist) {
-		if hasPrefix(line, "#EXT-X-KEY:") && !containsSub(line, "streamingkeydelivery") {
-			continue
-		}
-		buf.WriteString(line)
-		buf.WriteByte('\n')
-	}
-	return buf.String()
-}
-
-// small dependency-free string helpers (kept local to avoid importing strings
-// in hot byte paths and to keep this file self-contained/testable).
-func splitLines(s string) []string {
-	var out []string
-	start := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\n' {
-			line := s[start:i]
-			if n := len(line); n > 0 && line[n-1] == '\r' {
-				line = line[:n-1]
-			}
-			out = append(out, line)
-			start = i + 1
-		}
-	}
-	if start < len(s) {
-		out = append(out, s[start:])
-	}
-	return out
-}
-
-func hasPrefix(s, p string) bool { return len(s) >= len(p) && s[:len(p)] == p }
-
-func containsSub(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
 }

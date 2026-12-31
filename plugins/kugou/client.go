@@ -2395,63 +2395,6 @@ func applyPlanMetadata(song *model.Song, plan kugouDownloadPlan) {
 	song.Bitrate = choosePositiveInt(plan.Bitrate)
 }
 
-func applyMobilePlayInfoMetadata(song *model.Song, info *kugouMobilePlayInfoResponse, plan kugouDownloadPlan) {
-	if song == nil || info == nil {
-		return
-	}
-	song.URL = strings.TrimSpace(info.URL)
-	if bitrate := parseKugouInt(info.Bitrate); bitrate > 0 {
-		song.Bitrate = bitrate
-	}
-	if duration := normalizeGatewayDuration(parseKugouInt(info.Timelength)); duration > 0 {
-		song.Duration = duration
-	}
-	if strings.TrimSpace(info.ExtName) != "" {
-		song.Ext = strings.TrimSpace(info.ExtName)
-	} else {
-		applyPlanMetadata(song, plan)
-	}
-	if strings.TrimSpace(info.SongName) != "" {
-		song.Name = strings.TrimSpace(info.SongName)
-	} else if strings.TrimSpace(info.FileName) != "" {
-		song.Name = strings.TrimSpace(info.FileName)
-	}
-	if strings.TrimSpace(info.AuthorName) != "" {
-		song.Artist = strings.TrimSpace(info.AuthorName)
-	}
-	if albumID := formatAnyNumericString(info.AlbumID); albumID != "" {
-		song.AlbumID = albumID
-	}
-	extra := ensureSongExtra(song)
-	extra["play_url"] = song.URL
-	extra["resolved_quality"] = plan.Quality.String()
-	if albumAudioID := formatAnyNumericString(info.AlbumAudioID); albumAudioID != "" {
-		extra["album_audio_id"] = albumAudioID
-	}
-	if privilege := formatAnyNumericString(info.Privilege); privilege != "" {
-		extra["privilege"] = privilege
-	}
-	if payType := formatAnyNumericString(info.PayType); payType != "" {
-		extra["pay_type"] = payType
-	}
-}
-
-func mobilePlayInfoRequiresAuth(info *kugouMobilePlayInfoResponse) bool {
-	if info == nil {
-		return false
-	}
-	if strings.Contains(strings.ToLower(strings.TrimSpace(info.Error)), "cookie") {
-		return true
-	}
-	if strings.Contains(strings.TrimSpace(info.Error), "付费") || strings.Contains(strings.TrimSpace(info.Error), "会员") {
-		return true
-	}
-	if parseKugouInt(info.Privilege) > 0 || parseKugouInt(info.PayType) > 0 {
-		return true
-	}
-	return false
-}
-
 func preferKugouDownloadError(current, candidate error) error {
 	if candidate == nil {
 		return current

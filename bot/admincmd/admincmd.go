@@ -28,11 +28,3 @@ type Command struct {
 func WithChatID(ctx context.Context, chatID int64) context.Context {
 	return context.WithValue(ctx, chatIDContextKey{}, chatID)
 }
-
-func ChatIDFromContext(ctx context.Context) (int64, bool) {
-	if ctx == nil {
-		return 0, false
-	}
-	chatID, ok := ctx.Value(chatIDContextKey{}).(int64)
-	return chatID, ok
-}

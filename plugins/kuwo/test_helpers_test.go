@@ -318,3 +318,12 @@ func (reader *unexpectedEOFReader) Read(buffer []byte) (int, error) {
 	}
 	return 0, io.EOF
 }
+
+// knownDirectFLACTrailer was observed in production. The parser never trusts
+// these bytes; it proves the preceding FLAC frame and accepts any uniquely
+// bounded Kuwo envelope.
+var knownDirectFLACTrailer = []byte{
+	0xf0, 0x00, 0xff, 0x0f, 0x44,
+	0x44, 0x40, 0x48, 0x46, 0x3c,
+	0x36, 0x0e, 0x55, 0xff, 0xf0,
+}

@@ -73,34 +73,6 @@ func TestLongPollingParams(t *testing.T) {
 	}
 }
 
-func TestWebhookParams(t *testing.T) {
-	params := WebhookParams("https://example.com/hook", "secret-token")
-	if params == nil {
-		t.Fatal("WebhookParams() = nil")
-	}
-	if params.URL != "https://example.com/hook" {
-		t.Fatalf("WebhookParams().URL = %q", params.URL)
-	}
-	if params.SecretToken != "secret-token" {
-		t.Fatalf("WebhookParams().SecretToken = %q", params.SecretToken)
-	}
-
-	want := AllowedUpdates()
-	if len(params.AllowedUpdates) != len(want) {
-		t.Fatalf("WebhookParams().AllowedUpdates len = %d, want %d", len(params.AllowedUpdates), len(want))
-	}
-	for i := range want {
-		if params.AllowedUpdates[i] != want[i] {
-			t.Fatalf("WebhookParams().AllowedUpdates[%d] = %q, want %q", i, params.AllowedUpdates[i], want[i])
-		}
-	}
-
-	params.AllowedUpdates[0] = "edited_message"
-	if AllowedUpdates()[0] != want[0] {
-		t.Fatalf("WebhookParams() should not share backing array with AllowedUpdates")
-	}
-}
-
 func TestTelegoLoggerRedactsExactBotToken(t *testing.T) {
 	const token = "000000:synthetic-token-for-tests"
 	capture := &telegramLogCapture{}

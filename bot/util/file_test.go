@@ -27,25 +27,6 @@ func md5Hex(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func TestCalculateMD5(t *testing.T) {
-	data := []byte("hello world")
-	path := writeTempFile(t, data)
-
-	got, err := CalculateMD5(path)
-	if err != nil {
-		t.Fatalf("CalculateMD5 error: %v", err)
-	}
-	if want := md5Hex(data); got != want {
-		t.Fatalf("CalculateMD5 = %q, want %q", got, want)
-	}
-}
-
-func TestCalculateMD5_MissingFile(t *testing.T) {
-	if _, err := CalculateMD5(filepath.Join(t.TempDir(), "nope.bin")); err == nil {
-		t.Fatal("expected error for missing file")
-	}
-}
-
 func TestVerifyMD5(t *testing.T) {
 	data := []byte("verify me")
 	path := writeTempFile(t, data)

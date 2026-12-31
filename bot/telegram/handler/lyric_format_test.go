@@ -53,9 +53,9 @@ func TestParseTrailingLyricFormat(t *testing.T) {
 		{"周杰伦 七里香 lys", "周杰伦 七里香", "lys"},
 	}
 	for _, c := range cases {
-		rest, format := parseTrailingLyricFormat(c.in)
+		rest, format, _ := parseTrailingLyricFormatExplicit(c.in)
 		if rest != c.wantRest || format != c.wantFormat {
-			t.Errorf("parseTrailingLyricFormat(%q) = (%q, %q), want (%q, %q)", c.in, rest, format, c.wantRest, c.wantFormat)
+			t.Errorf("parseTrailingLyricFormatExplicit(%q) = (%q, %q), want (%q, %q)", c.in, rest, format, c.wantRest, c.wantFormat)
 		}
 	}
 }

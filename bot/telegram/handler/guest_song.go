@@ -411,10 +411,6 @@ func (h *GuestModeHandler) guestDefaultPlatform(ctx context.Context, userID int6
 	return platformName
 }
 
-func (h *GuestModeHandler) guestDefaultQuality(ctx context.Context, userID int64) string {
-	return h.guestDefaultQualityForScope(ctx, userID, 0, false)
-}
-
 func (h *GuestModeHandler) guestDefaultQualityForScope(ctx context.Context, userID, chatID int64, isGroup bool) string {
 	qualityValue := strings.TrimSpace(h.DefaultQuality)
 	if qualityValue == "" && h.Music != nil {

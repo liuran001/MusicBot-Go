@@ -184,26 +184,6 @@ func (h *AdminCommandHandler) sendResponse(ctx context.Context, b *telego.Bot, c
 	}
 }
 
-func BuildCheckCookieCommand(manager platform.Manager) admincmd.Command {
-	return admincmd.Command{
-		Name:        "checkck",
-		Description: "检查插件 Cookie 有效性",
-		Handler: func(ctx context.Context, args string) (string, error) {
-			return checkCookies(ctx, manager, args)
-		},
-	}
-}
-
-func BuildCookieRenewCommand(manager platform.Manager) admincmd.Command {
-	return admincmd.Command{
-		Name:        "renewck",
-		Description: "手动续期 Cookie（/renewck <platform>，留空续全部）",
-		Handler: func(ctx context.Context, args string) (string, error) {
-			return renewCookies(ctx, manager, args)
-		},
-	}
-}
-
 func checkCookies(ctx context.Context, manager platform.Manager, args string) (string, error) {
 	if manager == nil {
 		return tr(ctx, "adm_platform_manager_uninitialized"), nil

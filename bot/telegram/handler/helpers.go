@@ -255,13 +255,6 @@ func searchRequesterID(message *telego.Message) int64 {
 	return message.From.ID
 }
 
-// searchTracksWithFallback runs search on primary platform and optionally falls back
-// to another searchable platform when primary fails (or returns empty, when enabled).
-// Returns tracks, matched platform name, whether fallback was used, and terminal error.
-func searchTracksWithFallback(ctx context.Context, manager platform.Manager, primaryPlatform, fallbackPlatform, keyword string, limitFn searchLimitFunc, fallbackOnEmpty bool) ([]platform.Track, string, bool, error) {
-	return searchTracksWithFallbackLimited(ctx, manager, nil, 0, primaryPlatform, fallbackPlatform, keyword, limitFn, fallbackOnEmpty)
-}
-
 // searchTracksWithFallbackLimited is searchTracksWithFallback with an optional
 // rate limiter. A user-initiated search counts once (against the intended
 // primary platform) regardless of whether it later falls back to another

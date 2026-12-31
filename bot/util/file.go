@@ -38,24 +38,6 @@ func VerifyMD5(filePath, expected string) (bool, error) {
 	return calculated == expected, nil
 }
 
-func CalculateMD5(filePath string) (string, error) {
-	file, err := os.Open(filePath)
-	if err != nil {
-		return "", err
-	}
-
-	hash := md5.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		_ = file.Close()
-		return "", err
-	}
-	if err := file.Close(); err != nil {
-		return "", err
-	}
-
-	return hex.EncodeToString(hash.Sum(nil)), nil
-}
-
 type ProgressFunc func(written, total int64)
 
 func CopyWithProgress(dst io.Writer, src io.Reader, total int64, progress ProgressFunc) (int64, error) {

@@ -3299,10 +3299,6 @@ func parseInlineSearchStartParameter(value string) (query string, ok bool) {
 	return query, true
 }
 
-func (h *MusicHandler) resolveInlineQualityValue(ctx context.Context, userID int64, platformName, qualityOverride string) string {
-	return h.resolveInlineQualityValueForScope(ctx, userID, 0, false, platformName, qualityOverride)
-}
-
 func (h *MusicHandler) resolveInlineQualityValueForScope(ctx context.Context, userID, chatID int64, isGroup bool, platformName, qualityOverride string) string {
 	qualityValue, explicit := qualityIntentValue(qualityOverride)
 	loadStoredDefault := !explicit && qualityValue == ""
@@ -3675,17 +3671,6 @@ func (h *MusicHandler) prepareInlineSong(
 	copy := songInfo
 	call.song = &copy
 	return &copy, nil
-}
-
-func (h *MusicHandler) prepareInlineSongWithTimeout(
-	ctx context.Context,
-	b *telego.Bot,
-	userID int64,
-	userName string,
-	platformName, trackID, qualityOverride string,
-	progress func(text string),
-) (*botpkg.SongInfo, error) {
-	return h.prepareInlineSongWithTimeoutFor(ctx, b, userID, 0, false, userName, platformName, trackID, qualityOverride, progress, nil)
 }
 
 func (h *MusicHandler) prepareInlineSongWithTimeoutFor(

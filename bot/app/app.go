@@ -972,11 +972,6 @@ func (a *App) ReloadAll(ctx context.Context) error {
 	return nil
 }
 
-// ReloadDynamicPlugins reloads script-based plugins from disk.
-func (a *App) ReloadDynamicPlugins(ctx context.Context) error {
-	return a.ReloadAll(ctx)
-}
-
 func parseIDSet(raw string) map[int64]struct{} {
 	ids := make(map[int64]struct{})
 	for _, value := range splitAdminIDs(raw) {
