@@ -2,26 +2,39 @@ package douyin
 
 import (
 	"context"
+	"crypto/md5"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/liuran001/MusicBot-Go/bot/platform"
 	"github.com/liuran001/MusicBot-Go/bot/util"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
 	platformName = "douyin"
 
-	douyinUserAgent      = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
-	douyinMusicDetailURL = "https://www.douyin.com/aweme/v1/web/music/detail/"
-	douyinWebAid         = "6383"
-	defaultTimeout       = 15 * time.Second
+	douyinUserAgent        = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+	douyinTTWIDRegisterURL = "https://ttwid.bytedance.com/ttwid/union/register/"
+	douyinHomeURL          = "https://www.douyin.com/"
+	douyinMusicDetailURL   = "https://www.douyin.com/aweme/v1/web/music/detail/"
+	douyinWebAid           = "6383"
+	douyinCookieDomain     = ".douyin.com"
+	douyinSignatureSecret  = "A96D855A08C0A9707F8BEF0D9A527E4E"
+	defaultTimeout         = 15 * time.Second
+
+	douyinTTWIDRegisterBody = `{"region":"cn","aid":1768,"needFid":false,"service":"www.douyin.com","migrate_info":{"ticket":"","source":"node"},"cbUrlProtocol":"https","union":true}`
 
 	// 原声的 play_url 是不带签名的 CDN 对象地址，短时缓存可以让同一次下载里
 	// GetTrack 与 GetDownloadInfo 共用一次详情请求。
@@ -34,9 +47,21 @@ const (
 )
 
 type Client struct {
-	httpClient *http.Client
-	detailURL  string
-	cache      *util.TTLCache[*douyinMusic]
+	httpClient  *http.Client
+	registerURL string
+	homeURL     string
+	detailURL   string
+	cache       *util.TTLCache[*douyinMusic]
+
+	identityMu    sync.RWMutex
+	identity      *douyinGuestIdentity
+	identityGroup singleflight.Group
+}
+
+type douyinGuestIdentity struct {
+	ttwid             string
+	uifid             string
+	passportCSRFToken string
 }
 
 type douyinMusicDetailResponse struct {
@@ -74,10 +99,16 @@ func NewClient(httpClient *http.Client, timeout time.Duration) *Client {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: timeout}
 	}
+	client := *httpClient
+	if client.Jar == nil {
+		client.Jar, _ = cookiejar.New(nil) // nil options cannot fail.
+	}
 	return &Client{
-		httpClient: httpClient,
-		detailURL:  douyinMusicDetailURL,
-		cache:      util.NewTTLCache[*douyinMusic](douyinMusicCacheTTL, douyinMusicCacheSize),
+		httpClient:  &client,
+		registerURL: douyinTTWIDRegisterURL,
+		homeURL:     douyinHomeURL,
+		detailURL:   douyinMusicDetailURL,
+		cache:       util.NewTTLCache[*douyinMusic](douyinMusicCacheTTL, douyinMusicCacheSize),
 	}
 }
 
@@ -134,22 +165,24 @@ func (c *Client) fetchMusic(ctx context.Context, musicID string) (*douyinMusic, 
 }
 
 func (c *Client) fetchMusicUncached(ctx context.Context, musicID string) (*douyinMusic, error) {
-	params := url.Values{}
-	params.Set("device_platform", "webapp")
-	params.Set("aid", douyinWebAid)
-	params.Set("music_id", musicID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.detailURL+"?"+params.Encode(), nil)
+	identity, err := c.guestIdentity(ctx)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", douyinUserAgent)
-	req.Header.Set("Accept", "application/json, text/plain, */*")
-	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
-	req.Header.Set("Referer", "https://www.douyin.com/music/"+musicID)
-
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.requestMusicDetail(ctx, musicID, identity)
 	if err != nil {
-		return nil, fmt.Errorf("douyin: music detail request: %w", err)
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusForbidden {
+		discardResponseBody(resp)
+		identity, err = c.refreshGuestIdentity(ctx, identity)
+		if err != nil {
+			return nil, err
+		}
+		resp, err = c.requestMusicDetail(ctx, musicID, identity)
+		if err != nil {
+			return nil, err
+		}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusTooManyRequests {
@@ -175,6 +208,133 @@ func (c *Client) fetchMusicUncached(ctx context.Context, musicID string) (*douyi
 		return nil, platform.NewNotFoundError(platformName, "track", musicID)
 	}
 	return music, nil
+}
+
+func (c *Client) guestIdentity(ctx context.Context) (*douyinGuestIdentity, error) {
+	c.identityMu.RLock()
+	identity := c.identity
+	c.identityMu.RUnlock()
+	if identity != nil {
+		return identity, nil
+	}
+	return c.loadGuestIdentity(ctx, nil)
+}
+
+func (c *Client) refreshGuestIdentity(ctx context.Context, stale *douyinGuestIdentity) (*douyinGuestIdentity, error) {
+	return c.loadGuestIdentity(ctx, stale)
+}
+
+func (c *Client) loadGuestIdentity(ctx context.Context, stale *douyinGuestIdentity) (*douyinGuestIdentity, error) {
+	value, err, _ := c.identityGroup.Do("guest", func() (any, error) {
+		c.identityMu.RLock()
+		current := c.identity
+		c.identityMu.RUnlock()
+		if current != nil && current != stale {
+			return current, nil
+		}
+		fresh, err := c.initializeGuestIdentity(ctx)
+		if err != nil {
+			return nil, err
+		}
+		c.identityMu.Lock()
+		c.identity = fresh
+		c.identityMu.Unlock()
+		return fresh, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return value.(*douyinGuestIdentity), nil
+}
+
+func (c *Client) initializeGuestIdentity(ctx context.Context) (*douyinGuestIdentity, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.registerURL, strings.NewReader(douyinTTWIDRegisterBody))
+	if err != nil {
+		return nil, fmt.Errorf("douyin: create ttwid register request: %w", err)
+	}
+	req.Header.Set("User-Agent", douyinUserAgent)
+	req.Header.Set("Accept", "application/json, text/plain, */*")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("douyin: register guest identity: %w", err)
+	}
+	var ttwid string
+	for _, cookie := range resp.Cookies() {
+		if cookie.Name == "ttwid" && cookie.Value != "" {
+			ttwid = cookie.Value
+			break
+		}
+	}
+	discardResponseBody(resp)
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("douyin: register guest identity status=%d", resp.StatusCode)
+	}
+	if ttwid == "" {
+		return nil, fmt.Errorf("douyin: register guest identity: ttwid cookie not found")
+	}
+
+	homeReq, err := http.NewRequestWithContext(ctx, http.MethodGet, c.homeURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("douyin: create home request: %w", err)
+	}
+	homeReq.Header.Set("User-Agent", douyinUserAgent)
+	homeReq.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	homeReq.AddCookie(&http.Cookie{Name: "ttwid", Value: ttwid, Domain: douyinCookieDomain, Path: "/", Secure: true})
+	homeResp, err := c.httpClient.Do(homeReq)
+	if err != nil {
+		return nil, fmt.Errorf("douyin: home request: %w", err)
+	}
+	uifid := strings.TrimSpace(homeResp.Header.Get("x-tt-trace-host"))
+	discardResponseBody(homeResp)
+	if homeResp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("douyin: home request status=%d", homeResp.StatusCode)
+	}
+	if uifid == "" {
+		return nil, fmt.Errorf("douyin: home request: x-tt-trace-host not found")
+	}
+
+	var random [16]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return nil, fmt.Errorf("douyin: generate passport csrf token: %w", err)
+	}
+	return &douyinGuestIdentity{
+		ttwid:             ttwid,
+		uifid:             uifid,
+		passportCSRFToken: hex.EncodeToString(random[:]),
+	}, nil
+}
+
+func (c *Client) requestMusicDetail(ctx context.Context, musicID string, identity *douyinGuestIdentity) (*http.Response, error) {
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	encoded := "aid=" + url.QueryEscape(douyinWebAid) +
+		"&music_id=" + url.QueryEscape(musicID) +
+		"&uifid=" + url.QueryEscape(identity.uifid) +
+		"&timestamp=" + timestamp
+	digest := md5.Sum([]byte(identity.uifid + "_" + timestamp + "_" + douyinSignatureSecret + "_" + encoded))
+	signature := hex.EncodeToString(digest[:])
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.detailURL+"?"+encoded+"&x-secsdk-web-signature="+signature, nil)
+	if err != nil {
+		return nil, fmt.Errorf("douyin: create music detail request: %w", err)
+	}
+	req.Header.Set("User-Agent", douyinUserAgent)
+	req.Header.Set("Accept", "application/json, text/plain, */*")
+	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	req.Header.Set("Referer", "https://www.douyin.com/music/"+musicID)
+	req.Header.Set("uifid", identity.uifid)
+	req.AddCookie(&http.Cookie{Name: "ttwid", Value: identity.ttwid, Domain: douyinCookieDomain, Path: "/", Secure: true})
+	req.AddCookie(&http.Cookie{Name: "passport_csrf_token", Value: identity.passportCSRFToken, Domain: douyinCookieDomain, Path: "/", Secure: true})
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("douyin: music detail request: %w", err)
+	}
+	return resp, nil
+}
+
+func discardResponseBody(resp *http.Response) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, douyinMaxBodyBytes))
+	_ = resp.Body.Close()
 }
 
 func convertDouyinMusic(music *douyinMusic) platform.Track {
