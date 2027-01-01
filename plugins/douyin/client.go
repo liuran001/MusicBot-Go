@@ -84,8 +84,6 @@ type douyinMusic struct {
 	SecUID          string        `json:"sec_uid"`
 	Duration        int           `json:"duration"`
 	IsOriginalSound bool          `json:"is_original_sound"`
-	IsPGC           bool          `json:"is_pgc"`
-	PreventDownload bool          `json:"prevent_download"`
 	PlayURL         douyinURLList `json:"play_url"`
 	CoverHD         douyinURLList `json:"cover_hd"`
 	CoverLarge      douyinURLList `json:"cover_large"`
@@ -131,15 +129,6 @@ func (c *Client) FetchDownloadInfo(ctx context.Context, musicID string, _ platfo
 	music, err := c.fetchMusic(ctx, musicID)
 	if err != nil {
 		return nil, err
-	}
-	// 版权曲库（PGC）条目在抖音侧通常只给拍摄用的片段，无法确认是完整音频，
-	// 按项目统一策略拒绝，不把片段当完整歌曲发送。
-	if music.IsPGC {
-		return nil, &platform.PlatformError{Platform: platformName, Resource: "track", ID: musicID, Err: platform.ErrIncompleteAudio}
-	}
-	// 创作者关闭了下载的原声同样不提供。
-	if music.PreventDownload {
-		return nil, platform.NewUnavailableError(platformName, "track", musicID)
 	}
 	urls := playableURLs(music.PlayURL)
 	if len(urls) == 0 {

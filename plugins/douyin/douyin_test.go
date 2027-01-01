@@ -279,8 +279,6 @@ func TestClientRejectsUnavailableMusic(t *testing.T) {
 		want error
 	}{
 		{"not found", `{"status_code":0,"music_info":null}`, platform.ErrNotFound},
-		{"pgc clip", `{"status_code":0,"music_info":{"id_str":"7000000000000000001","is_pgc":true,"duration":60,"play_url":{"url_list":["https://sf6-cdn-tos.douyinstatic.com/obj/ies-music/a.mp3"]}}}`, platform.ErrIncompleteAudio},
-		{"download disabled", `{"status_code":0,"music_info":{"id_str":"7000000000000000001","prevent_download":true,"duration":60,"play_url":{"url_list":["https://sf6-cdn-tos.douyinstatic.com/obj/ies-music/a.mp3"]}}}`, platform.ErrUnavailable},
 		{"no play url", `{"status_code":0,"music_info":{"id_str":"7000000000000000001","duration":60,"play_url":{"url_list":[]}}}`, platform.ErrUnavailable},
 	}
 	for _, tt := range tests {
@@ -291,6 +289,24 @@ func TestClientRejectsUnavailableMusic(t *testing.T) {
 			_, err := client.FetchDownloadInfo(context.Background(), "7000000000000000001", platform.QualityStandard)
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestClientUsesAudioReturnedWithPolicyFlags(t *testing.T) {
+	for _, flag := range []string{"is_pgc", "prevent_download"} {
+		t.Run(flag, func(t *testing.T) {
+			body := `{"status_code":0,"music_info":{"id_str":"7000000000000000001","duration":60,"` + flag + `":true,"play_url":{"url_list":["https://sf6-cdn-tos.douyinstatic.com/obj/ies-music/a.mp3"]}}}`
+			client := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			})
+			info, err := client.FetchDownloadInfo(context.Background(), "7000000000000000001", platform.QualityStandard)
+			if err != nil {
+				t.Fatalf("FetchDownloadInfo: %v", err)
+			}
+			if info.URL != "https://sf6-cdn-tos.douyinstatic.com/obj/ies-music/a.mp3" {
+				t.Fatalf("url = %q", info.URL)
 			}
 		})
 	}
